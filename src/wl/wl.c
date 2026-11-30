@@ -435,6 +435,8 @@ static int moved(CTUI_WL_DPY *d, wl_fixed_t x, wl_fixed_t y) {
   double s = scale120(wl) / 120.0;
   /* from the cells' origin, as a terminal reports them past its padding;
    * in the inset, the first cell's edge */
+  d->sx = wl_fixed_to_double(x);
+  d->sy = wl_fixed_to_double(y);
   double fx = wl_fixed_to_double(x) * s - wl->cx0;
   double fy = wl_fixed_to_double(y) * s - wl->cy0;
   d->px = fx > 0 ? fx : 0;
@@ -467,12 +469,60 @@ static uint32_t shape_of(const char *name) {
   return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
 }
 
-/* wl's shape shown, the pointer being on it */
+/* the edges of wl's frame at (x, y), its logical pixels: within the band
+ * of one, or of two near a corner (a corner's reach is 4 bands along
+ * each side) -- while the frame's the app's and the window can be resized */
+static unsigned edges_at(const CTUI_WL *wl, double x, double y) {
+  if (wl->edge_band <= 0 || !ctui_wl_own_frame(wl) ||
+      wl->states & (CTUI_WL_MAXIMIZED | CTUI_WL_FULLSCREEN | CTUI_WL_TILED)) {
+    return 0;
+  }
+  double b = wl->edge_band, c = 4.0 * b;
+  unsigned v = y < b ? CTUI_WL_EDGE_TOP
+               : y >= wl->h - b ? CTUI_WL_EDGE_BOTTOM
+                                : 0;
+  unsigned h = x < b ? CTUI_WL_EDGE_LEFT
+               : x >= wl->w - b ? CTUI_WL_EDGE_RIGHT
+                                : 0;
+  if (v && !h) {
+    h = x < c ? CTUI_WL_EDGE_LEFT : x >= wl->w - c ? CTUI_WL_EDGE_RIGHT : 0;
+  } else if (h && !v) {
+    v = y < c ? CTUI_WL_EDGE_TOP : y >= wl->h - c ? CTUI_WL_EDGE_BOTTOM : 0;
+  }
+  return v | h;
+}
+
+static const char *edge_shape(unsigned e) {
+  static const char *const k[16] = {
+      [CTUI_WL_EDGE_TOP] = "n-resize",
+      [CTUI_WL_EDGE_BOTTOM] = "s-resize",
+      [CTUI_WL_EDGE_LEFT] = "w-resize",
+      [CTUI_WL_EDGE_RIGHT] = "e-resize",
+      [CTUI_WL_EDGE_TOP | CTUI_WL_EDGE_LEFT] = "nw-resize",
+      [CTUI_WL_EDGE_TOP | CTUI_WL_EDGE_RIGHT] = "ne-resize",
+      [CTUI_WL_EDGE_BOTTOM | CTUI_WL_EDGE_LEFT] = "sw-resize",
+      [CTUI_WL_EDGE_BOTTOM | CTUI_WL_EDGE_RIGHT] = "se-resize",
+  };
+  return k[e & 15u];
+}
+
+/* wl's shape shown, the pointer being on it: an edge's over the app's */
 static void shape_show(CTUI_WL_DPY *d, const CTUI_WL *wl) {
   if (d->cursor) {
+    uint32_t s = wl->edge_on ? shape_of(edge_shape(wl->edge_on)) : wl->shape;
     wp_cursor_shape_device_v1_set_shape(
         d->cursor, d->ptr_serial,
-        wl->shape ? wl->shape : WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+        s ? s : WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+  }
+}
+
+/* the pointer moved on d->ptr_on: onto or off an edge, the shape follows */
+static void edge_follow(CTUI_WL_DPY *d) {
+  CTUI_WL *wl = d->ptr_on;
+  unsigned e = wl ? edges_at(wl, d->sx, d->sy) : 0;
+  if (wl && e != wl->edge_on) {
+    wl->edge_on = e;
+    shape_show(d, wl);
   }
 }
 
@@ -501,6 +551,10 @@ static void ptr_enter(void *data, struct wl_pointer *p, uint32_t serial,
         d->cursor, serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
   }
   moved(d, x, y);
+  if (d->ptr_on) {
+    d->ptr_on->edge_on = 0;
+    edge_follow(d);
+  }
   mouse(d, CTUI_MOUSE_MOTION, held_button(d));
 }
 
@@ -510,6 +564,9 @@ static void ptr_leave(void *data, struct wl_pointer *p, uint32_t serial,
   CTUI_WL_DPY *d = data;
   d->held = 0;
   d->press_serial = 0;
+  if (d->ptr_on) {
+    d->ptr_on->edge_on = 0;
+  }
   d->ptr_on = NULL;
 }
 
@@ -517,7 +574,9 @@ static void ptr_motion(void *data, struct wl_pointer *p, uint32_t time,
                        wl_fixed_t x, wl_fixed_t y) {
   (void)p, (void)time;
   CTUI_WL_DPY *d = data;
-  if (moved(d, x, y)) {
+  int cell = moved(d, x, y);
+  edge_follow(d);
+  if (cell) {
     mouse(d, CTUI_MOUSE_MOTION, held_button(d));
   }
 }
@@ -529,6 +588,23 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
   int b;
   if (button == BTN_LEFT) {
     d->press_serial = state == WL_POINTER_BUTTON_STATE_PRESSED ? serial : 0;
+    /* an edge's press is the compositor's resize, not the app's; a press
+     * after it means its release went to the grab */
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+      CTUI_WL *wl = d->ptr_on;
+      unsigned e = wl && wl->top && d->seat ? edges_at(wl, d->sx, d->sy) : 0;
+      d->edge_grab = e != 0;
+      if (e) {
+        ctui_logf(E_INF, "[CTUI:WL] - resize from edges %u @ tick %d\n", e,
+                  ctui_tick_advance());
+        xdg_toplevel_resize(wl->top, d->seat, serial, e);
+        d->press_serial = 0;
+        return;
+      }
+    } else if (d->edge_grab) {
+      d->edge_grab = 0;
+      return;
+    }
   }
   switch (button) {
   case BTN_LEFT:
@@ -1352,6 +1428,13 @@ int ctui_wl_own_frame(const CTUI_WL *wl) {
 }
 
 unsigned ctui_wl_states(const CTUI_WL *wl) { return wl->states; }
+
+void ctui_wl_frame_edges(CTUI_WL *wl, int band) {
+  wl->edge_band = band > 0 ? band : 0;
+  if (!wl->edge_band) {
+    wl->edge_on = 0;
+  }
+}
 
 /* the press the compositor wants to see: on this window, still held */
 static int frame_press(CTUI_WL *wl, const char *what) {

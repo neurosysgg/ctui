@@ -68,6 +68,18 @@ first present, `ctui_wl_own_frame()` for the compositor's answer,
 `ctui_vk_font()` the built-in font's bytes for its text. First user:
 syNESthesia's TV set (its notes/frame.md).
 
+The host's frame (2026-11-30, for ctui-daw's header bar):
+`ctui_host_frame(host, caption, ctx)` asks for it, and ctui does what an
+app on cells can't: `ctui_wl_frame_edges()` makes the window's outer
+CTUI_HOST_EDGE (4) logical px its resize edges -- the shapes, the press
+the compositor's resize, none of it the app's -- and a left press on a
+cell `caption()` says is the title bar's moves the window (a second within
+400 ms maximizes or restores it), its release swallowed too. The app
+draws the bar and its buttons (`ctui_host_minimize()` / `_maximize()`),
+dims it on CTUI_FOCUS_EVENTs. The callback's shape is Win32's too
+(WM_NCHITTEST asks the same question). present_test presses it in sway
+with a virtual pointer (wlr-virtual-pointer: protocols/, test-only).
+
 Loose ends: the host is ctui's since 2026-11-10 (above), so ctui-daw's
 window builds on it. Tidied 2026-11-10: vk_test's hashes hold on lavapipe
 too (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json

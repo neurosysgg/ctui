@@ -46,6 +46,36 @@ void ctui_host_set_palette(CTUI_HOST *host, const uint32_t pal[16]);
 
 void ctui_host_title(CTUI_HOST *host, const char *title);
 
+/* --- a frame of the app's own --- */
+
+/* the app draws the window's frame (asked before ctui_host_attach(), so
+ * the compositor's never shows). ctui does only what the app can't: the
+ * window's edges resize it (CTUI_HOST_EDGE logical px over the app's
+ * outermost pixels, their pointer shapes), a left press on a cell
+ * caption() says is the title bar's moves it, and a second within 400 ms
+ * maximizes or restores it -- none of those reaching the app. Its
+ * buttons are the app's: ctui_host_minimize(), _maximize(), its own quit.
+ * The app hears CTUI_FOCUS_EVENTs (a frame dims when its window isn't
+ * active) and a resize as the window's states change its size. caption
+ * NULL: the compositor's frame again */
+#define CTUI_HOST_EDGE 4
+typedef int (*CTUI_HOST_CAPTION)(void *ctx, int row, int col);
+void ctui_host_frame(CTUI_HOST *host, CTUI_HOST_CAPTION caption, void *ctx);
+/* 1 while the frame is the app's to draw: asked for, the compositor
+ * agreeing (or without a say), and the window not fullscreen */
+int ctui_host_own_frame(const CTUI_HOST *host);
+/* the window's states as last configured: square corners when maximized
+ * or tiled, no frame when fullscreen, dimmed when not activated */
+enum {
+  CTUI_HOST_MAXIMIZED = 1,
+  CTUI_HOST_FULLSCREEN = 2,
+  CTUI_HOST_ACTIVATED = 4,
+  CTUI_HOST_TILED = 8,
+};
+unsigned ctui_host_states(const CTUI_HOST *host);
+void ctui_host_minimize(CTUI_HOST *host);
+void ctui_host_maximize(CTUI_HOST *host, int on);
+
 /* after ctui_app_run(): the input and sinks given back, the device and
  * the window closed, stdout as it was */
 void ctui_host_close(CTUI_HOST *host);

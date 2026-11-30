@@ -193,6 +193,12 @@ enum {
   CTUI_WL_EDGE_LEFT = 4,
   CTUI_WL_EDGE_RIGHT = 8,
 };
+/* the window's edges as a frame's: within band logical pixels of one
+ * (0: none) the pointer takes a resize shape and a left press is the
+ * compositor's resize -- neither reaching the app -- while the frame is
+ * the app's and the window isn't maximized, tiled or fullscreen. The
+ * band lies over the app's outermost pixels: a window has nothing outside */
+void ctui_wl_frame_edges(CTUI_WL *wl, int band);
 void ctui_wl_move(CTUI_WL *wl);
 void ctui_wl_resize(CTUI_WL *wl, unsigned edges);
 void ctui_wl_minimize(CTUI_WL *wl);

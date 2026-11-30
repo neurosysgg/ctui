@@ -12,6 +12,13 @@
 #include <time.h>
 #include <unistd.h>
 
+/* ctui_host_states() hands wl's on */
+_Static_assert((int)CTUI_HOST_MAXIMIZED == (int)CTUI_WL_MAXIMIZED &&
+                   (int)CTUI_HOST_FULLSCREEN == (int)CTUI_WL_FULLSCREEN &&
+                   (int)CTUI_HOST_ACTIVATED == (int)CTUI_WL_ACTIVATED &&
+                   (int)CTUI_HOST_TILED == (int)CTUI_WL_TILED,
+               "the host's states are wl's");
+
 struct CTUI_HOST {
   CTUI_WL *wl;
   CTUI_VK_GPU *gpu;
@@ -28,6 +35,12 @@ struct CTUI_HOST {
   int resized;
   CTUI_RESIZE_EVENT_DATA resize;
   int saved_stdout;
+  /* a frame of the app's own: its title bar's cells, the press on it
+   * whose release isn't the app's, the last press's time (a double) */
+  CTUI_HOST_CAPTION caption;
+  void *caption_ctx;
+  int caption_grab;
+  long caption_ms;
 };
 
 /* the loop's about to wait: the frame it drew goes out, the anim timer
@@ -65,6 +78,46 @@ static void on_wait(void *ctx, long timeout_ms) {
       ctui_logf(E_WRN, "[CTUI:HOST] - the kick couldn't be written\n");
     }
   }
+}
+
+static long now_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* a left press on the title bar moves the window (a double maximizes or
+ * restores it), its release following: 1 when ev was that, not the app's */
+static int caption_takes(CTUI_HOST *h, const CTUI_EVENT *ev) {
+  if (!h->caption || ev->type != CTUI_MOUSE_EVENT) {
+    return 0;
+  }
+  const CTUI_MOUSE_EVENT_DATA *m = ev->event_data;
+  if (m->button != 0) {
+    return 0;
+  }
+  if (m->action == CTUI_MOUSE_RELEASE && h->caption_grab) {
+    h->caption_grab = 0;
+    return 1;
+  }
+  if (m->action != CTUI_MOUSE_PRESS) {
+    return 0;
+  }
+  /* a press after one of ours: its release went to the compositor's grab */
+  h->caption_grab = 0;
+  if (!ctui_host_own_frame(h) || !h->caption(h->caption_ctx, m->row, m->col)) {
+    return 0;
+  }
+  h->caption_grab = 1;
+  long now = now_ms();
+  if (h->caption_ms && now - h->caption_ms < 400) {
+    h->caption_ms = 0;
+    ctui_host_maximize(h, !(ctui_wl_states(h->wl) & CTUI_WL_MAXIMIZED));
+  } else {
+    h->caption_ms = now;
+    ctui_wl_move(h->wl);
+  }
+  return 1;
 }
 
 static int src_next(void *ctx, CTUI_EVENT *ev, int readable) {
@@ -107,7 +160,11 @@ static int src_next(void *ctx, CTUI_EVENT *ev, int readable) {
       return 1;
     }
   }
-  return ctui_wl_next(h->wl, ev);
+  int r;
+  do {
+    r = ctui_wl_next(h->wl, ev);
+  } while (r == 1 && caption_takes(h, ev));
+  return r;
 }
 
 void ctui_host_close(CTUI_HOST *h) {
@@ -214,4 +271,30 @@ void ctui_host_set_palette(CTUI_HOST *host, const uint32_t pal[16]) {
 
 void ctui_host_title(CTUI_HOST *host, const char *title) {
   ctui_wl_title(host->wl, title);
+}
+
+void ctui_host_frame(CTUI_HOST *host, CTUI_HOST_CAPTION caption, void *ctx) {
+  host->caption = caption;
+  host->caption_ctx = ctx;
+  host->caption_grab = 0;
+  ctui_wl_decorate(host->wl, caption != NULL);
+  ctui_wl_frame_edges(host->wl, caption ? CTUI_HOST_EDGE : 0);
+  ctui_wl_dpy_focus_events(ctui_wl_dpy(host->wl), caption != NULL);
+  ctui_logf(E_INF, "[CTUI:HOST] - the frame: %s @ tick %d\n",
+            caption ? "the app's" : "the compositor's", ctui_tick_advance());
+}
+
+int ctui_host_own_frame(const CTUI_HOST *host) {
+  return host->caption && ctui_wl_own_frame(host->wl) &&
+         !(ctui_wl_states(host->wl) & CTUI_WL_FULLSCREEN);
+}
+
+unsigned ctui_host_states(const CTUI_HOST *host) {
+  return ctui_wl_states(host->wl);
+}
+
+void ctui_host_minimize(CTUI_HOST *host) { ctui_wl_minimize(host->wl); }
+
+void ctui_host_maximize(CTUI_HOST *host, int on) {
+  ctui_wl_maximize(host->wl, on);
 }

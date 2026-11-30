@@ -101,6 +101,9 @@ WL_GEN_C = $(patsubst %,wl-gen/%-protocol.c,$(WL_NAMES))
 WL_LAYER_XML = protocols/wlr-layer-shell-unstable-v1.xml
 WL_LAYER_GEN_H = wl-gen/wlr-layer-shell-unstable-v1-client-protocol.h
 WL_LAYER_GEN_C = wl-gen/wlr-layer-shell-unstable-v1-protocol.c
+# the presenters' test's pointer (a virtual one: the host's frame pressed)
+WL_VPTR_GEN_H = wl-gen/wlr-virtual-pointer-unstable-v1-client-protocol.h
+WL_VPTR_GEN_C = wl-gen/wlr-virtual-pointer-unstable-v1-protocol.c
 vpath %.xml $(sort $(dir $(WL_XML))) protocols
 wl-gen/%-client-protocol.h: %.xml
 	@mkdir -p wl-gen
@@ -116,8 +119,8 @@ test-wl_layer_test: $(CORE_SRC) $(CORE_HDR) src/wl/wl.c src/wl/dnd.c src/wl/wl.h
 
 # the presenters (src/vk/present.c, host.c) on layer surfaces and a
 # window, in a headless sway on lavapipe (skipped without either)
-test-present_test: $(CORE_SRC) $(CORE_HDR) $(VK_SRC) $(VK_WL_SRC) $(wildcard src/vk/*.h) $(VK_SPV) $(VK_FONT) src/wl/wl.c src/wl/layer.c src/wl/dnd.c $(wildcard src/wl/*.h) $(WL_GEN_H) $(WL_GEN_C) $(WL_LAYER_GEN_H) $(WL_LAYER_GEN_C) tests/vk/present_test.c tools/ctui_test.h
-	$(CC) $(CFLAGS) -Itools -Iwl-gen -o $@ $(CORE_SRC) $(VK_SRC) $(VK_WL_SRC) src/wl/wl.c src/wl/layer.c src/wl/dnd.c $(WL_GEN_C) $(WL_LAYER_GEN_C) tests/vk/present_test.c $(LDLIBS) $(VK_LIBS) $(shell pkg-config --libs wayland-client xkbcommon)
+test-present_test: $(CORE_SRC) $(CORE_HDR) $(VK_SRC) $(VK_WL_SRC) $(wildcard src/vk/*.h) $(VK_SPV) $(VK_FONT) src/wl/wl.c src/wl/layer.c src/wl/dnd.c $(wildcard src/wl/*.h) $(WL_GEN_H) $(WL_GEN_C) $(WL_LAYER_GEN_H) $(WL_LAYER_GEN_C) $(WL_VPTR_GEN_H) $(WL_VPTR_GEN_C) tests/vk/present_test.c tools/ctui_test.h
+	$(CC) $(CFLAGS) -Itools -Iwl-gen -o $@ $(CORE_SRC) $(VK_SRC) $(VK_WL_SRC) src/wl/wl.c src/wl/layer.c src/wl/dnd.c $(WL_GEN_C) $(WL_LAYER_GEN_C) $(WL_VPTR_GEN_C) tests/vk/present_test.c $(LDLIBS) $(VK_LIBS) $(shell pkg-config --libs wayland-client xkbcommon)
 
 # replays recorded apps' output through flush: bytes, time, the same cells
 flushbench: $(CORE_SRC) $(CORE_HDR) tools/harness/vt.c tools/harness/vt.h tools/flushbench.c

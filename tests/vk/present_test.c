@@ -4,8 +4,10 @@
  * (tests/wl/headless.h) on lavapipe -- frames presented only when
  * something changed, a surface resized by the compositor, the scale it
  * asks for, the validation layer clean when it's there; and
- * the one-window host (host.h) opened and closed on top of it. The
- * pixels themselves are vk_test's. */
+ * the one-window host (host.h) opened and closed on top of it, and its
+ * frame of the app's own pressed by a virtual pointer (edges resize, the
+ * title bar moves, neither the app's). The pixels themselves are
+ * vk_test's. */
 #define _GNU_SOURCE
 
 #include "../wl/headless.h"
@@ -15,7 +17,9 @@
 #include "vk/present.h"
 #include "wl/layer.h"
 #include "wl/wl.h"
+#include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 
+#include <linux/input-event-codes.h>
 #include <poll.h>
 #include <wayland-client.h>
 
@@ -315,6 +319,224 @@ static void test_host(void) {
   CTUI_TEST_ASSERT(1, "closed again, stdout back");
 }
 
+/* a pointer of the test's own (wlr's virtual pointer, on its own
+ * connection), at the layout's logical pixels */
+static struct {
+  struct wl_display *dpy;
+  struct wl_seat *seat;
+  struct zwlr_virtual_pointer_manager_v1 *mgr;
+  struct zwlr_virtual_pointer_v1 *p;
+} g_vp;
+
+static void vp_global(void *data, struct wl_registry *r, uint32_t name,
+                      const char *iface, uint32_t v) {
+  (void)data, (void)v;
+  if (!strcmp(iface, wl_seat_interface.name)) {
+    g_vp.seat = wl_registry_bind(r, name, &wl_seat_interface, 1);
+  } else if (!strcmp(iface, zwlr_virtual_pointer_manager_v1_interface.name)) {
+    g_vp.mgr =
+        wl_registry_bind(r, name, &zwlr_virtual_pointer_manager_v1_interface, 1);
+  }
+}
+static void vp_remove(void *data, struct wl_registry *r, uint32_t name) {
+  (void)data, (void)r, (void)name;
+}
+static const struct wl_registry_listener k_vp_reg = {vp_global, vp_remove};
+
+static int vp_open(void) {
+  g_vp.dpy = wl_display_connect(NULL);
+  if (!g_vp.dpy) {
+    return -1;
+  }
+  struct wl_registry *r = wl_display_get_registry(g_vp.dpy);
+  wl_registry_add_listener(r, &k_vp_reg, NULL);
+  wl_display_roundtrip(g_vp.dpy);
+  wl_registry_destroy(r);
+  if (!g_vp.seat || !g_vp.mgr) {
+    return -1;
+  }
+  g_vp.p = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(g_vp.mgr,
+                                                                   g_vp.seat);
+  wl_display_roundtrip(g_vp.dpy);
+  return 0;
+}
+
+static void vp_close(void) {
+  if (g_vp.p) {
+    zwlr_virtual_pointer_v1_destroy(g_vp.p);
+  }
+  if (g_vp.mgr) {
+    zwlr_virtual_pointer_manager_v1_destroy(g_vp.mgr);
+  }
+  if (g_vp.seat) {
+    wl_seat_destroy(g_vp.seat);
+  }
+  if (g_vp.dpy) {
+    wl_display_disconnect(g_vp.dpy);
+  }
+  memset(&g_vp, 0, sizeof g_vp);
+}
+
+/* 1920x1080 at 1.5: 1280x720 logical */
+static void vp_at(int x, int y) {
+  zwlr_virtual_pointer_v1_motion_absolute(g_vp.p, (uint32_t)now_ms(),
+                                          (uint32_t)x, (uint32_t)y, 1280, 720);
+  zwlr_virtual_pointer_v1_frame(g_vp.p);
+  wl_display_roundtrip(g_vp.dpy);
+}
+
+static void vp_button(int down) {
+  zwlr_virtual_pointer_v1_button(g_vp.p, (uint32_t)now_ms(), BTN_LEFT,
+                                 down ? WL_POINTER_BUTTON_STATE_PRESSED
+                                      : WL_POINTER_BUTTON_STATE_RELEASED);
+  zwlr_virtual_pointer_v1_frame(g_vp.p);
+  wl_display_roundtrip(g_vp.dpy);
+}
+
+/* what the app heard while the host ran for ms */
+typedef struct {
+  int press, release, motion, resize, focus;
+  int row, col; /* the last mouse event's */
+  int rows, cols; /* the last resize's */
+} HEARD;
+
+static HEARD host_run(long ms) {
+  HEARD h = {0};
+  h.row = h.col = -1;
+  for (long end = now_ms() + ms; now_ms() < end;) {
+    CTUI_EVENT ev;
+    if (!ctui_input_loop(&ev, 20)) {
+      break;
+    }
+    if (ev.type == CTUI_MOUSE_EVENT) {
+      const CTUI_MOUSE_EVENT_DATA *m = ev.event_data;
+      h.press += m->action == CTUI_MOUSE_PRESS;
+      h.release += m->action == CTUI_MOUSE_RELEASE;
+      h.motion += m->action == CTUI_MOUSE_MOTION;
+      h.row = m->row;
+      h.col = m->col;
+    } else if (ev.type == CTUI_RESIZE_EVENT) {
+      const CTUI_RESIZE_EVENT_DATA *r = ev.event_data;
+      h.resize++;
+      h.rows = r->rows;
+      h.cols = r->cols;
+    } else if (ev.type == CTUI_FOCUS_EVENT) {
+      h.focus++;
+    }
+  }
+  return h;
+}
+
+static int caption_row0(void *ctx, int row, int col) {
+  (void)ctx, (void)col;
+  return row == 0;
+}
+
+/* a frame of the app's own: a floating window at (100, 100), 400x300 */
+static void test_host_frame(void) {
+  if (vp_open() != 0) {
+    CTUI_TEST_ASSERT(0, "a virtual pointer");
+    vp_close();
+    return;
+  }
+  char err[200] = "";
+  int rows = 0, cols = 0;
+  CTUI_HOST *h = ctui_host_open("t", "framed", 400, 300, &rows, &cols, err,
+                                sizeof err);
+  CTUI_TEST_ASSERT(h != NULL, "a host window (%s)", err);
+  if (!h) {
+    vp_close();
+    return;
+  }
+  ctui_host_frame(h, caption_row0, NULL);
+  CTUI_SCREEN *s = ctui_screen_create(rows, cols);
+  ctui_host_attach(h, s);
+  ctui_screen_puts(s, 0, 0, "frame", 7, 0);
+  ctui_screen_flush(s);
+  HEARD e = host_run(300);
+  CTUI_TEST_ASSERT(ctui_host_own_frame(h), "the frame the app's (sway agreed)");
+
+  /* inside, away from the edges and the title row: the app's */
+  vp_at(300, 250);
+  e = host_run(150);
+  CTUI_TEST_ASSERT(e.motion > 0 && e.row > 0 && e.col > 0,
+                   "the pointer inside: the app's motion, cell %d,%d", e.row,
+                   e.col);
+  vp_button(1);
+  vp_button(0);
+  e = host_run(150);
+  CTUI_TEST_ASSERT(e.press == 1 && e.release == 1,
+                   "a press inside the app's (%d, %d)", e.press, e.release);
+
+  /* the right edge: a resize, the press not the app's */
+  int r0 = rows, c0 = cols;
+  vp_at(100 + 400 - 2, 250);
+  host_run(100);
+  vp_button(1);
+  e = host_run(100);
+  for (int x = 1; x <= 10; x++) {
+    vp_at(100 + 400 - 2 + x * 20, 250);
+    HEARD m = host_run(30);
+    e.press += m.press;
+    e.resize += m.resize;
+    if (m.resize) {
+      e.cols = m.cols;
+      e.rows = m.rows;
+    }
+  }
+  vp_button(0);
+  HEARD last = host_run(300);
+  e.press += last.press;
+  e.release += last.release;
+  if (last.resize) {
+    e.resize += last.resize;
+    e.cols = last.cols;
+    e.rows = last.rows;
+  }
+  CTUI_TEST_ASSERT(e.press == 0 && e.release == 0,
+                   "the edge's press and release not the app's (%d, %d)",
+                   e.press, e.release);
+  CTUI_TEST_ASSERT(e.resize > 0 && e.cols > c0 && e.rows == r0,
+                   "dragged right: wider, %dx%d from %dx%d", e.rows, e.cols, r0,
+                   c0);
+
+  /* the title row: a move, the press not the app's. The window's left
+   * edge stays at 100: its old spot right of it, below the title row,
+   * moved by 200 down -- under the pointer before, not after */
+  vp_at(300, 100 + 6);
+  host_run(100);
+  vp_button(1);
+  e = host_run(100);
+  for (int y = 1; y <= 10; y++) {
+    vp_at(300, 100 + 6 + y * 20);
+    HEARD m = host_run(30);
+    e.press += m.press;
+  }
+  vp_button(0);
+  last = host_run(200);
+  e.press += last.press;
+  e.release += last.release;
+  CTUI_TEST_ASSERT(e.press == 0 && e.release == 0,
+                   "the title row's press and release not the app's (%d, %d)",
+                   e.press, e.release);
+  vp_at(300, 100 + 260);
+  e = host_run(150);
+  CTUI_TEST_ASSERT(e.motion > 0 && e.row > 0 && e.row < 12,
+                   "moved down 200: (300, 360) is near its top now, row %d",
+                   e.row);
+  vp_at(300, 100 + 30);
+  e = host_run(150);
+  CTUI_TEST_ASSERT(e.motion == 0, "and (300, 130) above it: nothing heard");
+
+  /* the frame the compositor's again: the edge's press is the app's */
+  ctui_host_frame(h, NULL, NULL);
+  host_run(200);
+  CTUI_TEST_ASSERT(!ctui_host_own_frame(h), "the compositor's frame again");
+  ctui_host_close(h);
+  ctui_screen_free(s);
+  vp_close();
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
   if (!headless_available() || access(LVP, R_OK) != 0) {
@@ -327,12 +549,15 @@ int main(void) {
   setenv("VK_DRIVER_FILES", LVP, 1);
   setenv("CTUI_HOST_VALIDATION", "1", 1);
   int up = headless_start("output HEADLESS-1 resolution 1920x1080 scale 1.5\n"
-                          "for_window [app_id=\"cover\"] fullscreen enable\n");
+                          "for_window [app_id=\"cover\"] fullscreen enable\n"
+                          "for_window [app_id=\"framed\"] floating enable, "
+                          "move position 100 100\n");
   CTUI_TEST_ASSERT(up == 0, "a headless sway");
   if (up == 0) {
     test_presenters();
     test_hidden();
     test_host();
+    test_host_frame();
   }
   headless_stop();
   return ctui_test_summary();

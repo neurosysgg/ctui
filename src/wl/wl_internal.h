@@ -112,8 +112,12 @@ struct CTUI_WL_DPY {
   /* the pointer: where (buffer pixels of ptr_on, its cells), the buttons
    * held, the scroll not yet a whole notch */
   double px, py;
+  double sx, sy; /* the same in ptr_on's logical pixels, from its corner */
   int row, col;
   unsigned held;
+  /* a left press a frame's edge took (ctui_wl_frame_edges): its release
+   * isn't the app's either */
+  int edge_grab;
   double scroll;
 
   CTUI_WL_QEV queue[CTUI_WL_QUEUE];
@@ -148,6 +152,10 @@ struct CTUI_WL {
   int cx0, cy0; /* the cells' origin in buffer pixels (a host's inset) */
   struct wl_callback *frame; /* asked for, not come yet (ctui_wl_frame) */
   uint32_t shape; /* the pointer's over it (cursor-shape-v1's; 0: default) */
+  /* a frame of the app's own: its edges' band (logical px, 0: none), and
+   * the edges the pointer's on (CTUI_WL_EDGE_*: their shape over the app's) */
+  int edge_band;
+  unsigned edge_on;
 };
 
 /* a bare surface on d (scale, viewport), no role yet; NULL when out of
