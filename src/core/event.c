@@ -85,6 +85,8 @@ const char *ctui_eventtype_name(CTUI_EVENTTYPE type) {
     return "IO";
   case CTUI_OSC_EVENT:
     return "OSC";
+  case CTUI_CLOSE_EVENT:
+    return "CLOSE";
   case CTUI_DUMMY_EVENT:
     return "DUMMY";
   }

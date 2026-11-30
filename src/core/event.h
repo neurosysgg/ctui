@@ -197,6 +197,11 @@ typedef enum {
                           * piano's. A type of its own, so a handler
                           * knowing only presses never takes one for a
                           * second press. */
+  CTUI_CLOSE_EVENT, /* the window's close asked for (its close button, the
+                    * compositor's key), ev_source "terminal", no
+                    * event_data: only from a host told the app decides
+                    * (ctui_host_ask_close(), vk/host.h), which quits or
+                    * doesn't; any other close ends the loop */
   CTUI_DUMMY_EVENT,
 } CTUI_EVENTTYPE;
 

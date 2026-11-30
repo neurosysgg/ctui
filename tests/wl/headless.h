@@ -102,6 +102,28 @@ static int headless_start(const char *conf_text) {
   return 0;
 }
 
+/* a sway command (its IPC socket the one in the root): swaymsg's status */
+static int headless_msg(const char *cmd) {
+  char sock[300] = "";
+  DIR *dir = opendir(headless_root);
+  struct dirent *e;
+  while (dir && (e = readdir(dir))) {
+    if (!strncmp(e->d_name, "sway-ipc.", 9)) {
+      snprintf(sock, sizeof sock, "%s/%.200s", headless_root, e->d_name);
+    }
+  }
+  if (dir) {
+    closedir(dir);
+  }
+  if (!sock[0]) {
+    return -1;
+  }
+  char line[700];
+  snprintf(line, sizeof line, "SWAYSOCK='%s' swaymsg '%s' >/dev/null", sock,
+           cmd);
+  return system(line);
+}
+
 static void headless_stop(void) {
   if (headless_pid > 0) {
     kill(headless_pid, SIGTERM);

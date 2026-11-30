@@ -352,7 +352,9 @@ addEventListener()-style: widgets register interest in one
   `CTUI_IO_EVENT`, `CTUI_VALUE_CHANGED_EVENT`, `CTUI_FOCUS_EVENT`,
   `CTUI_OSC_EVENT`, `CTUI_KEYRELEASE_EVENT` (after
   `ctui_kitty_keys_enable_events()`; its data a
-  `CTUI_KEYPRESS_EVENT_DATA`), plus unused `CTUI_WIDGET_REDRAW`/`CTUI_DUMMY_EVENT`.
+  `CTUI_KEYPRESS_EVENT_DATA`), `CTUI_CLOSE_EVENT` (source `"terminal"`, no
+  data: a window's close asked for, from a host told the app decides --
+  `ctui_host_ask_close()`), plus unused `CTUI_WIDGET_REDRAW`/`CTUI_DUMMY_EVENT`.
 - `CTUI_KEYPRESS_EVENT_DATA` — `type` (arrows, ENTER/ESC/TAB, HOME/END/
   PGUP/PGDN/INSERT/DELETE/BACKTAB, F1-F12 (`CTUI_KEY_F1 + n - 1`), CHAR, or NONE for an unrecognised
   sequence), `ch` (a codepoint for CHAR) and `mods`

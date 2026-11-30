@@ -41,6 +41,7 @@ struct CTUI_HOST {
   void *caption_ctx;
   int caption_grab;
   long caption_ms;
+  int ask_close;
 };
 
 /* the loop's about to wait: the frame it drew goes out, the anim timer
@@ -142,6 +143,17 @@ static int src_next(void *ctx, CTUI_EVENT *ev, int readable) {
         }
       }
     }
+  }
+  if (ctui_wl_closed(h->wl) && h->ask_close) {
+    ctui_wl_keep(h->wl);
+    ctui_logf(E_INF, "[CTUI:HOST] - close asked for @ tick %d\n",
+              ctui_tick_advance());
+    ev->type = CTUI_CLOSE_EVENT;
+    ev->scope = CTUI_EVENT_SCOPE_GLOBAL;
+    ev->ev_source = "terminal";
+    ev->event_data = NULL;
+    ev->origin = NULL;
+    return 1;
   }
   if (ctui_wl_closed(h->wl)) {
     ctui_logf(E_INF, "[CTUI:HOST] - window closed @ tick %d\n",
@@ -272,6 +284,8 @@ void ctui_host_set_palette(CTUI_HOST *host, const uint32_t pal[16]) {
 void ctui_host_title(CTUI_HOST *host, const char *title) {
   ctui_wl_title(host->wl, title);
 }
+
+void ctui_host_ask_close(CTUI_HOST *host, int ask) { host->ask_close = ask; }
 
 void ctui_host_frame(CTUI_HOST *host, CTUI_HOST_CAPTION caption, void *ctx) {
   host->caption = caption;

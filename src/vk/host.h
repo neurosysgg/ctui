@@ -5,7 +5,8 @@
  * window (src/wl/wl.h), a device presenting to it and src/vk/ painting
  * the frames (present.h: one CTUI_VK_GPU, one CTUI_VK_WIN). ctui_app_run() runs
  * as on a terminal: the window is its input source (keys, the mouse, resizes,
- * the close button ending the loop), and each frame drawn is presented once the
+ * the close button ending the loop, or the app deciding:
+ * ctui_host_ask_close()), and each frame drawn is presented once the
  * loop is about to wait -- only when something changed, so an idle app presents
  * nothing.
  *
@@ -45,6 +46,11 @@ void ctui_host_set_default(CTUI_HOST *host, uint32_t fg, uint32_t bg);
 void ctui_host_set_palette(CTUI_HOST *host, const uint32_t pal[16]);
 
 void ctui_host_title(CTUI_HOST *host, const char *title);
+
+/* ask 1: the window's close is the app's to decide -- a CTUI_CLOSE_EVENT
+ * instead of the loop ending (the app quits, or asks first); 0 (the
+ * default): the close ends the loop */
+void ctui_host_ask_close(CTUI_HOST *host, int ask);
 
 /* --- a frame of the app's own --- */
 

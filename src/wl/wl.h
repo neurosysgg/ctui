@@ -161,6 +161,9 @@ int ctui_wl_frame_waiting(const CTUI_WL *wl);
 /* the compositor closed it (a window's close button, a layer's output
  * unplugged) */
 int ctui_wl_closed(const CTUI_WL *wl);
+/* the close refused: the window stays (the next close asked for sets it
+ * again) */
+void ctui_wl_keep(CTUI_WL *wl);
 /* a window's; nothing for another surface */
 void ctui_wl_title(CTUI_WL *wl, const char *title);
 

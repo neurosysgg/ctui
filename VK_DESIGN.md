@@ -79,6 +79,10 @@ draws the bar and its buttons (`ctui_host_minimize()` / `_maximize()`),
 dims it on CTUI_FOCUS_EVENTs. The callback's shape is Win32's too
 (WM_NCHITTEST asks the same question). present_test presses it in sway
 with a virtual pointer (wlr-virtual-pointer: protocols/, test-only).
+`ctui_host_ask_close(host, 1)` (2026-11-30, for ctui-daw's "save
+changes?"): the compositor's close is a CTUI_CLOSE_EVENT, the window kept
+(`ctui_wl_keep()`), instead of the loop's end; present_test closes one
+with sway's `kill`.
 
 Loose ends: the host is ctui's since 2026-11-10 (above), so ctui-daw's
 window builds on it. Tidied 2026-11-10: vk_test's hashes hold on lavapipe

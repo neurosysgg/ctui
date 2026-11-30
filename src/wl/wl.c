@@ -1402,6 +1402,8 @@ void ctui_wl_cell_origin(CTUI_WL *wl, int x, int y) {
 
 int ctui_wl_closed(const CTUI_WL *wl) { return wl->closed; }
 
+void ctui_wl_keep(CTUI_WL *wl) { wl->closed = 0; }
+
 void ctui_wl_title(CTUI_WL *wl, const char *title) {
   if (wl->top) {
     xdg_toplevel_set_title(wl->top, title);

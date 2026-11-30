@@ -395,7 +395,7 @@ static void vp_button(int down) {
 
 /* what the app heard while the host ran for ms */
 typedef struct {
-  int press, release, motion, resize, focus;
+  int press, release, motion, resize, focus, close;
   int row, col; /* the last mouse event's */
   int rows, cols; /* the last resize's */
 } HEARD;
@@ -422,9 +422,45 @@ static HEARD host_run(long ms) {
       h.cols = r->cols;
     } else if (ev.type == CTUI_FOCUS_EVENT) {
       h.focus++;
+    } else if (ev.type == CTUI_CLOSE_EVENT) {
+      h.close++;
     }
   }
   return h;
+}
+
+/* the compositor's close (sway's kill): the app's to decide when it asked
+ * (twice refused, the window still there), else the loop's end */
+static void test_host_close(void) {
+  char err[200] = "";
+  int rows = 0, cols = 0;
+  CTUI_HOST *h = ctui_host_open("t", "asks", 400, 300, &rows, &cols, err,
+                                sizeof err);
+  CTUI_TEST_ASSERT(h != NULL, "a host window (%s)", err);
+  if (!h) {
+    return;
+  }
+  CTUI_SCREEN *s = ctui_screen_create(rows, cols);
+  ctui_host_attach(h, s);
+  ctui_screen_flush(s);
+  ctui_host_ask_close(h, 1);
+  host_run(200);
+  CTUI_TEST_ASSERT(headless_msg("[app_id=asks] kill") == 0, "sway's kill");
+  HEARD e = host_run(300);
+  CTUI_TEST_ASSERT(e.close == 1, "asked: a close event (%d)", e.close);
+  headless_msg("[app_id=asks] kill");
+  e = host_run(300);
+  CTUI_TEST_ASSERT(e.close == 1, "refused, asked again: another (%d)", e.close);
+  ctui_host_ask_close(h, 0);
+  headless_msg("[app_id=asks] kill");
+  CTUI_EVENT ev;
+  int ended = 0;
+  for (long end = now_ms() + 1000; now_ms() < end && !ended;) {
+    ended = !ctui_input_loop(&ev, 20);
+  }
+  CTUI_TEST_ASSERT(ended, "not asked: the loop ends");
+  ctui_host_close(h);
+  ctui_screen_free(s);
 }
 
 static int caption_row0(void *ctx, int row, int col) {
@@ -558,6 +594,7 @@ int main(void) {
     test_hidden();
     test_host();
     test_host_frame();
+    test_host_close();
   }
   headless_stop();
   return ctui_test_summary();
