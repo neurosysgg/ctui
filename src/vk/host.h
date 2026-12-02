@@ -21,6 +21,7 @@
  * wanted the same present path for many surfaces (present.h). */
 
 #include "ctui.h"
+#include "vk.h" /* CTUI_VK_GLYPH_FN */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -40,6 +41,11 @@ void ctui_host_attach(CTUI_HOST *host, CTUI_SCREEN *screen);
 
 /* CTUI_COLOR_DEFAULT's colours (0xRRGGBB), a terminal's own otherwise */
 void ctui_host_set_default(CTUI_HOST *host, uint32_t fg, uint32_t bg);
+
+/* the provider of the glyphs the window's font lacks (vk.h's
+ * ctui_vk_set_glyph_fn(): a host with a font library of its own; NULL
+ * none, a box drawn). Before ctui_host_attach() */
+void ctui_host_set_glyph_fn(CTUI_HOST *host, CTUI_VK_GLYPH_FN fn, void *ctx);
 
 /* the 16 colours CTUI_COLOR_* indexes take (0xRRGGBB, as a terminal's
  * palette: ctui_vk_set_palette()), xterm's otherwise */

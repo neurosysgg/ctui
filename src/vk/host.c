@@ -277,6 +277,10 @@ void ctui_host_set_default(CTUI_HOST *host, uint32_t fg, uint32_t bg) {
   ctui_vk_set_default(ctui_vk_win_vk(host->win), fg, bg);
 }
 
+void ctui_host_set_glyph_fn(CTUI_HOST *host, CTUI_VK_GLYPH_FN fn, void *ctx) {
+  ctui_vk_set_glyph_fn(ctui_vk_win_vk(host->win), fn, ctx);
+}
+
 void ctui_host_set_palette(CTUI_HOST *host, const uint32_t pal[16]) {
   ctui_vk_set_palette(ctui_vk_win_vk(host->win), pal);
 }
