@@ -22,6 +22,7 @@ import ast
 import glob
 import os
 import re
+import string
 import subprocess
 import sys
 import tempfile
@@ -46,8 +47,13 @@ def kitty_keymaps(src):
             m = {}
             for k, v in zip(node.value.keys, node.value.values):
                 kind = v.elts[1]
-                if isinstance(kind, ast.Call):  # flag('...')
-                    m[k.value] = ('flag', set(kind.args[0].value))
+                if isinstance(kind, ast.Call):  # flag('...') or flag(string.X)
+                    arg = kind.args[0]
+                    if isinstance(arg, ast.Attribute):  # 0.51's 'e': string.ascii_letters
+                        vals = getattr(string, arg.attr)
+                    else:
+                        vals = arg.value
+                    m[k.value] = ('flag', set(vals))
                 else:
                     m[k.value] = (kind.value, None)
             maps.append((node.lineno, m))
@@ -245,6 +251,17 @@ int main(int argc, char **argv) {
   ONE(g, px, 4);
   g = (CTUI_KITTY_GFX){.a = 'q', .f = 32, .s = 1, .v = 1};
   ONE(g, px, 4);
+  /* feature queries (kitty >= 0.50): no payload, answered OK */
+  g = (CTUI_KITTY_GFX){.a = 'q', .i = 31, .e = 'T', .U = 1, .C = 1};
+  ONE(g, NULL, 0);
+  g = (CTUI_KITTY_GFX){.a = 'q', .i = 31, .e = 'f', .r = 1, .X = 1};
+  ONE(g, NULL, 0);
+  g = (CTUI_KITTY_GFX){.a = 'q', .i = 31, .e = 'Z'};
+  ONE(g, NULL, 0);
+  g = (CTUI_KITTY_GFX){.a = 'q', .e = 'T'};
+  ONE(g, NULL, 0);
+  g = (CTUI_KITTY_GFX){.a = 'q', .i = 31, .e = '1'};
+  ONE(g, NULL, 0);
   g = (CTUI_KITTY_GFX){.a = 't', .i = 7, .f = 99, .s = 1, .v = 1};
   ONE(g, px, 4);
   g = (CTUI_KITTY_GFX){.a = 't', .i = 7, .f = 32, .s = 10001, .v = 1};

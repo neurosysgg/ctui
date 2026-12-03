@@ -27,6 +27,7 @@ static const KITTY_KEY gfx_keys[] = {
     KFLAG(CTUI_KITTY_GFX, d, "aAiIcCfFnNpPqQrRxXyYzZ"),
     KFLAG(CTUI_KITTY_GFX, t, "dfts"),
     KFLAG(CTUI_KITTY_GFX, o, "z"),
+    KFLAG(CTUI_KITTY_GFX, e, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"),
     KUINT(CTUI_KITTY_GFX, f),
     KUINT(CTUI_KITTY_GFX, m),
     KUINT(CTUI_KITTY_GFX, i),
@@ -151,6 +152,11 @@ const char *ctui_kitty_gfx_check(const CTUI_KITTY_GFX *g, const void *payload,
   char a = g->a ? g->a : 't';
   if (a == 'q' && !g->i) {
     return "EINVAL: Query graphics command without image id";
+  }
+  /* a feature query loads nothing: kitty answers it before any check of
+   * the image keys (and ignores e on any other action) */
+  if (a == 'q' && g->e) {
+    return NULL;
   }
 
   /* a frame with data (a=f) is transmitted like an image */

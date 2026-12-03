@@ -36,6 +36,18 @@ static void test_gfx_bytes(void) {
                    "a last chunk (m=0, kitty's default) has no keys at all");
   CTUI_TEST_ASSERT(ctui_kitty_gfx_head(&g, 1, out, 8) == 0,
                    "head: 0 when the keys don't fit");
+
+  g = (CTUI_KITTY_GFX){.a = 'q', .i = 31, .e = 'T', .U = 1, .C = 1};
+  n = ctui_kitty_gfx_build(&g, NULL, 0, out, sizeof out, &err);
+  want = "\x1b_Ga=q,e=T,i=31,C=1,U=1\x1b\\";
+  CTUI_TEST_ASSERT(n == strlen(want) && memcmp(out, want, n) == 0,
+                   "a feature query: no image keys needed, no payload");
+  g.e = '1';
+  CTUI_TEST_ASSERT(has(ctui_kitty_gfx_check(&g, NULL, 0), "EINVAL: Malformed"),
+                   "a feature query asks about a letter only");
+  g = (CTUI_KITTY_GFX){.a = 'q', .e = 'T'};
+  CTUI_TEST_ASSERT(has(ctui_kitty_gfx_check(&g, NULL, 0), "EINVAL: Query"),
+                   "a feature query still needs an image id");
 }
 
 static void test_gfx_refusals(void) {

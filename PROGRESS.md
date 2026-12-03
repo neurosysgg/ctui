@@ -237,6 +237,23 @@ terminal resize.
 
 ## Fixed / addressed
 
+- [x] **kitty's feature query: `CTUI_KITTY_GFX.e`** (2026-12-03, kitty
+  0.51.1's "kitty as the spec" pass). kitty 0.50 added the graphics key
+  `e`: `a=q,i=N,e=ACTION,...` asks whether an action and the other keys
+  given are supported, and the reply echoes `e` and each supported key
+  (`a=q,i=31,e=T,U=1,C=1` -> `i=31,e=T,C=1,U=1;OK`: Unicode
+  placeholders and `C=1` both there). The key is any letter (kitty's
+  parser takes `string.ascii_letters` so an unknown action still gets a
+  reply, one without `e`). The builder writes it after `o`; the check
+  lets a feature query through without image keys or payload (kitty
+  answers it before looking at them), still wanting the id and a letter.
+  tools/check_kitty_protocol.py reads the new `flag(string.X)` form of
+  kitty's keymap (it crashed on it) and sends five feature queries to
+  kitty's parser: all 526 commands agree with 0.51.1. tests/kitty_cmd_test.c:
+  the bytes, a non-letter refused, the id still needed. Nothing sends one
+  yet; widths, clusters and the Unicode data (17.0.0) agree with 0.51.1
+  unchanged.
+
 - [x] **The log rotates: `ctui_log_set_max_size()`, `CTUI_LOG_MAX`**
   (2026-11-25, after ctui-mus's log at `E_INF` reached 254 MB in a few
   weeks -- ctui logs every timer, render pass and flush at that level,

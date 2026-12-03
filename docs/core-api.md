@@ -197,7 +197,9 @@ Every kitty escape these send is built by `kitty.h` below.
 
 - `CTUI_KITTY_GFX` — one field per key of kitty's graphics command
   (`a`, `t`, `f`, `i`, `s`, `v`, `z`, ...: the field is named after its
-  key); 0 = not sent, which is kitty's default for every key.
+  key); 0 = not sent, which is kitty's default for every key. `e` (kitty
+  >= 0.50) makes an `a=q` a feature query: the action asked about, the
+  reply echoing `e` and each other key kitty supports with it.
 - `ctui_kitty_gfx_check(g, payload, n)` — NULL when kitty accepts the
   command with that payload (pixels or compressed data for `t=d`, the
   file/shm name for `t=f/t/s`; `payload` may be NULL where only the total

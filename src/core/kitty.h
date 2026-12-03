@@ -27,6 +27,9 @@ typedef struct {
   char d; /* what a=d deletes: a A i I c C f F n N p P q Q r R x X y Y z Z */
   char t; /* transmission: d (direct, default) f (file) t (temp file) s (shm) */
   char o; /* compression: z (zlib) */
+  char e; /* a=q only, kitty >= 0.50: a feature query -- the action (a
+           * letter) asked about; the reply echoes e and every other key
+           * kitty supports with that action, and nothing is loaded */
   uint32_t f;          /* format: 24 RGB, 32 RGBA (default), 100 PNG */
   uint32_t m;          /* more chunks follow */
   uint32_t i, I, p;    /* image id, image number, placement id */
