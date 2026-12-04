@@ -281,10 +281,18 @@ static void parse_scalar_or_container(PARSER *ps, CTUI_JSON *v, int depth) {
     }
     /* in the C locale: under a comma-decimal LC_NUMERIC (a plugin or
      * library may set it) plain strtod would stop at the "." */
+#ifdef _WIN32
+    static _locale_t c_locale;
+    if (!c_locale) {
+      c_locale = _create_locale(LC_NUMERIC, "C");
+    }
+#define strtod_l _strtod_l
+#else
     static locale_t c_locale;
     if (!c_locale) {
       c_locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
     }
+#endif
     char *end = NULL;
     v->type = CTUI_JSON_NUMBER;
     v->number = !ok        ? 0

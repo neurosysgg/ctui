@@ -14,7 +14,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <process.h>
+#define mkdir(path, mode) _mkdir(path)
+#define getpid _getpid
+#else
 #include <unistd.h>
+#endif
 
 static int g_cw, g_ch;
 static CTUI_LOOK g_look;
@@ -29,11 +36,20 @@ void ctui_drawn_set_dir(const char *dir) {
 const char *ctui_drawn_dir(void) {
   if (!g_dir[0]) {
     const char *rt = getenv("XDG_RUNTIME_DIR");
+#ifdef _WIN32
+    /* Windows: the user's own temporary folder */
+    const char *tmp = getenv("TEMP");
+    if (!(rt && rt[0])) {
+      rt = tmp && tmp[0] ? tmp : ".";
+    }
+    snprintf(g_dir, sizeof g_dir, "%s/ctui", rt);
+#else
     if (rt && rt[0]) {
       snprintf(g_dir, sizeof g_dir, "%s/ctui", rt);
     } else {
       snprintf(g_dir, sizeof g_dir, "/tmp/ctui-%u", (unsigned)getuid());
     }
+#endif
   }
   return g_dir;
 }

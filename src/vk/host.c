@@ -6,11 +6,24 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
+#ifdef _WIN32
+#include "win/win32.h" /* the window's calls (wl.h's) on Windows */
+#include <io.h> /* UCRT's dup, dup2, open, close: their own names */
+#define dup _dup
+#define dup2 _dup2
+#define open _open
+#define close _close
+#define DEV_NULL "NUL"
+#define O_CLOEXEC O_NOINHERIT
+#define STDOUT_FILENO 1
+#else
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/timerfd.h>
-#include <time.h>
 #include <unistd.h>
+#define DEV_NULL "/dev/null"
+#endif
 
 /* ctui_host_states() hands wl's on */
 _Static_assert((int)CTUI_HOST_MAXIMIZED == (int)CTUI_WL_MAXIMIZED &&
@@ -32,6 +45,11 @@ struct CTUI_HOST {
   /* armed while something moves (ctui_vk_at()): when its next column is
    * due, so that frame is presented then and none in between */
   int anim;
+#ifdef _WIN32
+  /* Windows: the source's handle -- a timer, armed for the next column
+   * or at once for a kick (the window's messages wake the wait anyway) */
+  intptr_t tick;
+#endif
   int resized;
   CTUI_RESIZE_EVENT_DATA resize;
   int saved_stdout;
@@ -59,6 +77,14 @@ static void on_wait(void *ctx, long timeout_ms) {
   uint64_t now = (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
   uint64_t next = 0;
   ctui_vk_win_present(h->win, now, &next);
+#ifdef _WIN32
+  int pw, ph;
+  if (ctui_wl_size(h->wl, &pw, &ph) || h->resized) {
+    h->resized = 1;
+  }
+  int kick = h->resized || ctui_wl_closed(h->wl) || ctui_wl_queued(h->wl);
+  ctui_win32_timer_at(h->tick, kick ? 1 : next);
+#else
   struct itimerspec it = {0};
   it.it_value.tv_sec = (time_t)(next / 1000000000u);
   it.it_value.tv_nsec = (long)(next % 1000000000u);
@@ -79,6 +105,7 @@ static void on_wait(void *ctx, long timeout_ms) {
       ctui_logf(E_WRN, "[CTUI:HOST] - the kick couldn't be written\n");
     }
   }
+#endif
 }
 
 static long now_ms(void) {
@@ -123,6 +150,12 @@ static int caption_takes(CTUI_HOST *h, const CTUI_EVENT *ev) {
 
 static int src_next(void *ctx, CTUI_EVENT *ev, int readable) {
   CTUI_HOST *h = ctx;
+#ifdef _WIN32
+  if (readable && ctui_wl_dispatch(h->wl) < 0) {
+    ctui_logf(E_ERR, "[CTUI:HOST] - the window's thread was told to quit\n");
+    return -1;
+  }
+#else
   if (readable) {
     struct epoll_event e[4];
     int n = epoll_wait(h->ep, e, 4, 0);
@@ -144,6 +177,7 @@ static int src_next(void *ctx, CTUI_EVENT *ev, int readable) {
       }
     }
   }
+#endif
   if (ctui_wl_closed(h->wl) && h->ask_close) {
     ctui_wl_keep(h->wl);
     ctui_logf(E_INF, "[CTUI:HOST] - close asked for @ tick %d\n",
@@ -191,6 +225,9 @@ void ctui_host_close(CTUI_HOST *h) {
   ctui_vk_win_free(h->win);
   ctui_vk_gpu_close(h->gpu);
   ctui_wl_close(h->wl);
+#ifdef _WIN32
+  ctui_win32_timer_free(h->tick);
+#else
   if (h->ep >= 0) {
     close(h->ep);
   }
@@ -200,6 +237,7 @@ void ctui_host_close(CTUI_HOST *h) {
   if (h->anim >= 0) {
     close(h->anim);
   }
+#endif
   if (h->saved_stdout >= 0) {
     fflush(stdout);
     dup2(h->saved_stdout, STDOUT_FILENO);
@@ -218,6 +256,9 @@ CTUI_HOST *ctui_host_open(const char *title, const char *app_id, int w, int h,
     return NULL;
   }
   host->ep = host->kick = host->anim = host->saved_stdout = -1;
+#ifdef _WIN32
+  host->tick = -1;
+#endif
   host->wl = ctui_wl_open(title, app_id, w, h, err, (unsigned)n);
   if (!host->wl) {
     free(host);
@@ -232,6 +273,15 @@ CTUI_HOST *ctui_host_open(const char *title, const char *app_id, int w, int h,
     ctui_host_close(host);
     return NULL;
   }
+#ifdef _WIN32
+  host->tick = ctui_win32_timer_new();
+  if (host->tick == -1) {
+    snprintf(err, n, "no timer for the window's loop");
+    ctui_host_close(host);
+    return NULL;
+  }
+  int src_fd = (int)host->tick; /* a kernel handle's value fits an int */
+#else
   host->ep = epoll_create1(EPOLL_CLOEXEC);
   host->kick = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
   host->anim = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
@@ -246,6 +296,8 @@ CTUI_HOST *ctui_host_open(const char *title, const char *app_id, int w, int h,
       return NULL;
     }
   }
+  int src_fd = host->ep;
+#endif
   *rows = host->resize.rows;
   *cols = host->resize.cols;
   /* before any widget makes a CTUI_GFX_KITTY_IMAGE: it keeps the path it
@@ -253,11 +305,11 @@ CTUI_HOST *ctui_host_open(const char *title, const char *app_id, int w, int h,
   ctui_gfx_set_sink(ctui_vk_gfx_sink(), ctui_vk_win_vk(host->win));
   ctui_pointer_set_sink(pointer, host->wl);
   host->src =
-      (CTUI_INPUT_SOURCE){.fd = host->ep, .next = src_next, .ctx = host};
+      (CTUI_INPUT_SOURCE){.fd = src_fd, .next = src_next, .ctx = host};
   /* no terminal: what's written for one goes nowhere */
   fflush(stdout);
   host->saved_stdout = dup(STDOUT_FILENO);
-  int null = open("/dev/null", O_WRONLY | O_CLOEXEC);
+  int null = open(DEV_NULL, O_WRONLY | O_CLOEXEC);
   if (null >= 0) {
     dup2(null, STDOUT_FILENO);
     close(null);

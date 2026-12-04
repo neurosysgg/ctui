@@ -12,9 +12,13 @@
 #include <errno.h>
 #include <string.h>
 #include <stdlib.h>
-#include <sys/select.h>
 #include <time.h>
+#ifdef _WIN32
+#include "../win/wait.h" /* no terminal: the window's messages, handles */
+#else
+#include <sys/select.h>
 #include <unistd.h>
+#endif
 
 /* --- pushback: bytes read off STDIN by something other than this file,
  * handed back so the input loop still sees them ---
@@ -71,7 +75,12 @@ static ssize_t input_read(char *c) {
     *c = g_pushback[g_pushback_pos++];
     return 1;
   }
+#ifdef _WIN32
+  (void)c;
+  return 0; /* no terminal to read */
+#else
   return read(STDIN_FILENO, c, 1);
+#endif
 }
 
 static int read_byte_timeout(unsigned char *c, int timeout_ms) {
@@ -84,11 +93,15 @@ static int read_byte_timeout(unsigned char *c, int timeout_ms) {
     return 1;
   }
 
+#ifdef _WIN32
+  int r = 0; /* no terminal to wait for */
+#else
   fd_set fds;
   FD_ZERO(&fds);
   FD_SET(STDIN_FILENO, &fds);
   struct timeval tv = {.tv_sec = 0, .tv_usec = timeout_ms * 1000};
   int r = select(STDIN_FILENO + 1, &fds, NULL, NULL, &tv);
+#endif
   if (r <= 0) {
     ctui_logf(E_DBG,
               "[CTUI:INPUT] - read_byte_timeout(%dms) timed out @ tick %d\n",
@@ -670,17 +683,55 @@ static int source_next(CTUI_EVENT *ev, int readable) {
   return r;
 }
 
+/* how long the wait may last: until the next tick (tick_ms > 0) or
+ * timer, whichever's first; -1 for no limit */
+static long wait_timeout(int tick_ms) {
+  long now = mono_ms();
+  long timeout = -1;
+  if (tick_ms > 0) {
+    if (g_tick_due == 0) {
+      g_tick_due = now + tick_ms;
+    }
+    timeout = g_tick_due > now ? g_tick_due - now : 0;
+  }
+  long timer_due = ctui_timer_ms_until_due();
+  if (timer_due >= 0 && (timeout < 0 || timer_due < timeout)) {
+    timeout = timer_due;
+  }
+  return timeout;
+}
+
+/* the wait timed out: a tick when one's due, else a timer's wake */
+static void timed_out(CTUI_EVENT *ev, int tick_ms) {
+  ev->event_data = NULL;
+  ev->ev_source = "timer";
+  if (tick_ms > 0 && mono_ms() >= g_tick_due) {
+    g_tick_due = 0;
+    ev->type = CTUI_TICK_EVENT;
+    ctui_logf(E_DBG, "[CTUI:INPUT] - tick @ tick %d\n", ctui_tick_advance());
+  } else {
+    /* woke for a timer deadline: ctui_app_run() runs
+     * ctui_timer_tick() after every event, which fires it */
+    ev->type = CTUI_TIMER_EVENT;
+    ctui_logf(E_DBG, "[CTUI:INPUT] - timer wake @ tick %d\n",
+              ctui_tick_advance());
+  }
+}
+
 int ctui_input_loop(CTUI_EVENT *ev, int tick_ms) {
   /* owns its own event_data storage rather than relying on the caller to
    * pre-populate ev->event_data, since which struct shape is needed depends
    * on which event type this call ends up producing */
   static CTUI_KEYPRESS_EVENT_DATA kp_data;
+#ifndef _WIN32
   static CTUI_RESIZE_EVENT_DATA resize_data;
+#endif
   static CTUI_MOUSE_EVENT_DATA mouse_data;
   static CTUI_IO_EVENT_DATA io_data;
   char c;
 
   for (;;) {
+#ifndef _WIN32
     if (ctui_g_resize_pending) {
       ctui_g_resize_pending = 0;
       ctui_get_termsize(&resize_data.rows, &resize_data.cols);
@@ -691,6 +742,7 @@ int ctui_input_loop(CTUI_EVENT *ev, int tick_ms) {
                 ctui_tick_advance(), resize_data.cols, resize_data.rows);
       return 1;
     }
+#endif
 
     if (posted_next(ev)) {
       g_tick_due = 0;
@@ -706,6 +758,49 @@ int ctui_input_loop(CTUI_EVENT *ev, int tick_ms) {
 
     /* pushed-back bytes are already "readable"; select() would not see
      * them and would sit out the whole timeout before we ever looked */
+#ifdef _WIN32
+    /* no terminal: the source (the window) is all there is */
+    if (!g_source) {
+      ctui_logf(E_WRN, "[CTUI:INPUT] - no source to wait for @ tick %d\n",
+                ctui_tick_advance());
+      return 0;
+    }
+    {
+      long timeout = wait_timeout(tick_ms);
+      if (g_wait_fn) {
+        g_wait_fn(g_wait_ctx, timeout);
+      }
+      intptr_t watch[62], which = -1;
+      int nw = ctui_io_handles(watch, 62);
+      ctui_logf(E_DBG, "[CTUI:INPUT] - waiting @ tick %d (timeout=%ldms)\n",
+                ctui_tick_advance(), timeout);
+      int r = ctui_wait_win(g_source->fd < 0 ? -1 : (intptr_t)g_source->fd,
+                            watch, nw, timeout, &which);
+      if (r < 0) {
+        ctui_logf(E_WRN, "[CTUI:INPUT] - the wait failed @ tick %d\n",
+                  ctui_tick_advance());
+        return 0;
+      }
+      if (r == 0) {
+        timed_out(ev, tick_ms);
+        return 1;
+      }
+      if (r == 2) {
+        if (ctui_io_ready_handle(which, &io_data)) {
+          ev->type = CTUI_IO_EVENT;
+          ev->ev_source = "io";
+          ev->event_data = &io_data;
+          return 1;
+        }
+        continue;
+      }
+      int sr = source_next(ev, 1);
+      if (sr != 0) {
+        return sr > 0;
+      }
+      continue;
+    }
+#else
     if (g_source || !pushback_pending()) {
       int in_fd = g_source ? g_source->fd : STDIN_FILENO;
       fd_set rfds, wfds;
@@ -721,18 +816,7 @@ int ctui_input_loop(CTUI_EVENT *ev, int tick_ms) {
         FD_SET(winch, &rfds);
         maxfd = winch > maxfd ? winch : maxfd;
       }
-      long now = mono_ms();
-      long timeout = -1;
-      if (tick_ms > 0) {
-        if (g_tick_due == 0) {
-          g_tick_due = now + tick_ms;
-        }
-        timeout = g_tick_due > now ? g_tick_due - now : 0;
-      }
-      long timer_due = ctui_timer_ms_until_due();
-      if (timer_due >= 0 && (timeout < 0 || timer_due < timeout)) {
-        timeout = timer_due;
-      }
+      long timeout = wait_timeout(tick_ms);
       /* before the watches are filled in: what it sends may want one
        * watching for writes */
       if (g_wait_fn) {
@@ -757,20 +841,7 @@ int ctui_input_loop(CTUI_EVENT *ev, int tick_ms) {
         return 0;
       }
       if (r == 0) {
-        ev->event_data = NULL;
-        ev->ev_source = "timer";
-        if (tick_ms > 0 && mono_ms() >= g_tick_due) {
-          g_tick_due = 0;
-          ev->type = CTUI_TICK_EVENT;
-          ctui_logf(E_DBG, "[CTUI:INPUT] - tick @ tick %d\n",
-                    ctui_tick_advance());
-        } else {
-          /* woke for a timer deadline: ctui_app_run() runs
-           * ctui_timer_tick() after every event, which fires it */
-          ev->type = CTUI_TIMER_EVENT;
-          ctui_logf(E_DBG, "[CTUI:INPUT] - timer wake @ tick %d\n",
-                    ctui_tick_advance());
-        }
+        timed_out(ev, tick_ms);
         return 1;
       }
       if (winch >= 0 && FD_ISSET(winch, &rfds)) {
@@ -796,6 +867,8 @@ int ctui_input_loop(CTUI_EVENT *ev, int tick_ms) {
         continue;
       }
     }
+
+#endif
 
     ssize_t n = input_read(&c);
     if (n == 1) {

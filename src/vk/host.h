@@ -2,8 +2,9 @@
 #define CTUI_HOST_H
 
 /* A ctui app in a window of its own (VK_DESIGN.md layer 3): a Wayland
- * window (src/wl/wl.h), a device presenting to it and src/vk/ painting
- * the frames (present.h: one CTUI_VK_GPU, one CTUI_VK_WIN). ctui_app_run() runs
+ * window (src/wl/wl.h; on Windows a Win32 one, src/win/win32.h, behind
+ * the same calls), a device presenting to it and src/vk/ painting the
+ * frames (present.h: one CTUI_VK_GPU, one CTUI_VK_WIN). ctui_app_run() runs
  * as on a terminal: the window is its input source (keys, the mouse, resizes,
  * the close button ending the loop, or the app deciding:
  * ctui_host_ask_close()), and each frame drawn is presented once the

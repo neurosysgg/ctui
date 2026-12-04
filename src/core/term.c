@@ -13,15 +13,22 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+/* Windows: no terminal of ctui's (an app has a window of its own,
+ * vk/host.h); what's written for one goes to stdout as it is */
+#include <io.h>
+#define STDOUT_FILENO 1
+#else
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
 
 static struct termios orig_termios, raw_termios;
+#endif
 /* orig_termios holds the terminal's own settings: ctui_init() got that
  * far. Without it (a host app on a window of its own, a test) shutdown
  * has no terminal to give back */
@@ -51,7 +58,11 @@ int ctui_term_write(const void *buf, size_t len) {
   static int said;
   const char *p = buf;
   while (len > 0) {
+#ifdef _WIN32
+    const int n = _write(STDOUT_FILENO, p, len > 1u << 30 ? 1u << 30 : (unsigned)len);
+#else
     const ssize_t n = write(STDOUT_FILENO, p, len);
+#endif
     if (n > 0) {
       p += n;
       len -= (size_t)n;
@@ -60,12 +71,14 @@ int ctui_term_write(const void *buf, size_t len) {
     if (n < 0 && errno == EINTR) {
       continue;
     }
+#ifndef _WIN32
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
       struct pollfd pfd = {.fd = STDOUT_FILENO, .events = POLLOUT};
       if (poll(&pfd, 1, 1000) > 0) {
         continue;
       }
     }
+#endif
     if (!said) {
       said = 1;
       ctui_logf(E_WRN, "[CTUI:TERM] - output: %zu bytes not written (%s)\n",
@@ -76,6 +89,7 @@ int ctui_term_write(const void *buf, size_t len) {
   return 1;
 }
 
+#ifndef _WIN32
 static void handle_sigwinch(int sig) {
   (void)sig;
   ctui_g_resize_pending = 1;
@@ -86,6 +100,7 @@ static void handle_sigwinch(int sig) {
     errno = saved;
   }
 }
+#endif
 
 /* highest single CTUI_GFX_MODE tier actually present in caps -- used to
  * negotiate down when the requested tier isn't there. Tiers are
@@ -107,6 +122,12 @@ static CTUI_GFX_MODE gfx_max_supported(unsigned int caps) {
 
 int ctui_init(int verbosity, CTUI_GFX_MODE *mode) {
   ctui_log_init(verbosity);
+#ifdef _WIN32
+  (void)mode;
+  (void)gfx_max_supported;
+  ctui_log(E_ERR, "[CTUI:TERM] - no terminal on Windows: a window only\n");
+  return -1;
+#else
 
   unsigned int caps = ctui_gfx_detect_caps();
   if (!(caps & CTUI_GFX_ANSI16)) {
@@ -191,6 +212,7 @@ int ctui_init(int verbosity, CTUI_GFX_MODE *mode) {
             "active\n",
             ctui_tick_advance());
   return 0;
+#endif
 }
 
 static void mouse_on(int level) {
@@ -277,11 +299,15 @@ void ctui_suspend(void) {
   pointer_reset();
   modes_off();
   fflush(stdout);
+#ifndef _WIN32
   tcsetattr(STDIN_FILENO, TCSADRAIN, &orig_termios);
+#endif
 }
 
 void ctui_resume(void) {
+#ifndef _WIN32
   tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw_termios);
+#endif
   printf("\x1b[?1049h\x1b[?25l");
   if (g_mouse_enabled) {
     mouse_on(g_mouse_enabled);
@@ -352,6 +378,9 @@ int ctui_cell_px(int *cw, int *ch) {
     *ch = g_cell_h;
     return 0;
   }
+#ifdef _WIN32
+  return -1; /* no terminal to ask */
+#else
   struct winsize ws;
   if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) != 0 || !ws.ws_col || !ws.ws_row ||
       !ws.ws_xpixel || !ws.ws_ypixel) {
@@ -360,6 +389,7 @@ int ctui_cell_px(int *cw, int *ch) {
   *cw = ws.ws_xpixel / ws.ws_col;
   *ch = ws.ws_ypixel / ws.ws_row;
   return *cw > 0 && *ch > 0 ? 0 : -1;
+#endif
 }
 
 void ctui_focus_enable(void) {
@@ -418,7 +448,9 @@ void ctui_shutdown(void) {
     pointer_reset();
     modes_off();
     fflush(stdout);
+#ifndef _WIN32
     tcsetattr(STDIN_FILENO, TCSAFLUSH, &orig_termios);
+#endif
     g_termios_saved = 0;
   }
   g_mouse_enabled = g_focus_enabled = g_kitty_keys_enabled = 0;
@@ -426,6 +458,12 @@ void ctui_shutdown(void) {
 }
 
 void ctui_get_termsize(/*ref*/ int *rows, /*ref*/ int *cols) {
+#ifdef _WIN32
+  *rows = 24;
+  *cols = 60;
+  ctui_logf(E_WRN, "[CTUI:TERM] - no terminal on Windows: %dx%d @ tick %d\n",
+            *cols, *rows, ctui_tick_advance());
+#else
   struct winsize ws;
   if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1 || ws.ws_col == 0) {
     *rows = 24;
@@ -440,4 +478,5 @@ void ctui_get_termsize(/*ref*/ int *rows, /*ref*/ int *cols) {
     ctui_logf(E_INF, "[CTUI:TERM] - terminal size %dx%d @ tick %d\n", *cols,
               *rows, ctui_tick_advance());
   }
+#endif
 }

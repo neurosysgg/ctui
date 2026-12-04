@@ -4,7 +4,11 @@
 #include "event.h"
 #include "widget.h"
 
+/* select()'s fd_set for the terminal's loop only: Windows' would bring
+ * windows.h into every includer, and its loop is the window's (vk/host) */
+#ifndef _WIN32
 #include <sys/select.h>
+#endif
 
 /* fd watches: lets a widget hook an arbitrary file descriptor (a DBus
  * connection, a unix socket, a child's pipe, an inotify fd) into
@@ -41,11 +45,22 @@ void ctui_io_unwatch(CTUI_IO_WATCH *watch);
 /* core-internal plumbing for ctui_input_loop()/ctui_app_run() -- apps
  * never call these directly */
 
+#ifndef _WIN32
 /* adds every active watch to rfds/wfds, raising *maxfd as needed */
 void ctui_io_fill(fd_set *rfds, fd_set *wfds, int *maxfd);
 /* first active watch that select() reported ready, filled into *data;
  * returns 0 if none */
 int ctui_io_ready(fd_set *rfds, fd_set *wfds, CTUI_IO_EVENT_DATA *data);
+#else
+/* Windows: a watch's fd is a waitable HANDLE's value (an event's, a
+ * process's: kernel handles fit an int), signalled when it's ready; what
+ * it's ready for is its events mask whole. Every active watch's into out
+ * (at most max): how many */
+int ctui_io_handles(intptr_t *out, int max);
+/* the watch on h that the wait saw signalled, filled into *data; 0 if
+ * none (unwatched meanwhile) */
+int ctui_io_ready_handle(intptr_t h, CTUI_IO_EVENT_DATA *data);
+#endif
 /* runs every active watch on data->fd whose events intersect data->ready
  * (the CTUI_IO_EVENT ctui_input_loop() produced); returns 1 if any handler
  * reported a visible change */

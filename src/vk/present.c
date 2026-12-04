@@ -1,6 +1,22 @@
 #define _POSIX_C_SOURCE 200809L
+#ifdef _WIN32
+#define VK_USE_PLATFORM_WIN32_KHR /* windows.h with it */
+#define WIN32_LEAN_AND_MEAN
+#else
 #define VK_USE_PLATFORM_WAYLAND_KHR
+#endif
 #include "present.h"
+#ifdef _WIN32
+#include "win/win32.h"
+/* the loader's environment, as POSIX's calls */
+static void setenv_(const char *k, const char *v) { _putenv_s(k, v); }
+static void unsetenv_(const char *k) { _putenv_s(k, ""); }
+#define setenv(k, v, o) setenv_(k, v)
+#define unsetenv(k) unsetenv_(k)
+#define SURFACE_EXTENSION VK_KHR_WIN32_SURFACE_EXTENSION_NAME
+#else
+#define SURFACE_EXTENSION VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -108,7 +124,7 @@ static int drivers_chosen(void) {
 static int make_instance(CTUI_VK_GPU *g, int validation, int no_lvp) {
   const char *layers[] = {VALIDATION};
   const char *exts[] = {VK_KHR_SURFACE_EXTENSION_NAME,
-                        VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME,
+                        SURFACE_EXTENSION,
                         VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
   VkDebugUtilsMessengerCreateInfoEXT dbg = {
       .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
@@ -189,9 +205,14 @@ static int pick(CTUI_VK_GPU *g) {
     nq = nq > 16 ? 16 : nq;
     vkGetPhysicalDeviceQueueFamilyProperties(devs[i], &nq, q);
     for (uint32_t f = 0; f < nq; f++) {
-      if (!(q[f].queueFlags & VK_QUEUE_COMPUTE_BIT) ||
-          !vkGetPhysicalDeviceWaylandPresentationSupportKHR(devs[i], f,
-                                                            g->dpy)) {
+#ifdef _WIN32
+      const int presents =
+          vkGetPhysicalDeviceWin32PresentationSupportKHR(devs[i], f);
+#else
+      const int presents =
+          vkGetPhysicalDeviceWaylandPresentationSupportKHR(devs[i], f, g->dpy);
+#endif
+      if (!(q[f].queueFlags & VK_QUEUE_COMPUTE_BIT) || !presents) {
         continue;
       }
       int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
@@ -220,7 +241,7 @@ CTUI_VK_GPU *ctui_vk_gpu_open(CTUI_WL_DPY *d, char *err, unsigned n) {
   int no_lvp = !drivers_chosen();
   const char *why = NULL;
   if (make_instance(g, validation, no_lvp) != 0) {
-    why = "no Vulkan instance with Wayland surfaces";
+    why = "no Vulkan instance with the window's surfaces";
   } else if (pick(g) != 0) {
     drop_instance(g);
     /* lavapipe after all, when it's the one that presents here */
@@ -549,6 +570,15 @@ CTUI_VK_WIN *ctui_vk_win_new(CTUI_VK_GPU *g, CTUI_WL *wl, int *rows, int *cols,
       why = "no semaphores";
     }
   }
+#ifdef _WIN32
+  VkWin32SurfaceCreateInfoKHR wci = {
+      .sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR,
+      .hinstance = ctui_win32_instance(),
+      .hwnd = ctui_win32_hwnd(wl),
+  };
+  if (!why &&
+      vkCreateWin32SurfaceKHR(g->inst, &wci, NULL, &w->surf) != VK_SUCCESS) {
+#else
   VkWaylandSurfaceCreateInfoKHR wci = {
       .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
       .display = g->dpy,
@@ -556,6 +586,7 @@ CTUI_VK_WIN *ctui_vk_win_new(CTUI_VK_GPU *g, CTUI_WL *wl, int *rows, int *cols,
   };
   if (!why &&
       vkCreateWaylandSurfaceKHR(g->inst, &wci, NULL, &w->surf) != VK_SUCCESS) {
+#endif
     w->surf = VK_NULL_HANDLE;
     why = "no Vulkan surface for it";
   }

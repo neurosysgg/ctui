@@ -16,6 +16,39 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifdef _WIN32
+/* Windows: no CLOEXEC (O_NOINHERIT), no modes to set, _fullpath for
+ * realpath (no links to resolve), and a rename that replaces (MoveFileEx,
+ * declared here: windows.h's names would clash with the includer's) */
+#include <io.h>
+#define O_CLOEXEC O_NOINHERIT
+#define fsync _commit
+#define fchmod(fd, mode) ((void)(fd), (void)(mode), 0)
+#define realpath(path, real) _fullpath((real), (path), PATH_MAX)
+__declspec(dllimport) int __stdcall MoveFileExA(const char *from,
+                                                const char *to,
+                                                unsigned long flags);
+static int replace_file(const char *from, const char *to) {
+  if (MoveFileExA(from, to, 1 /* MOVEFILE_REPLACE_EXISTING */)) {
+    return 0;
+  }
+  errno = EACCES;
+  return -1;
+}
+#else
+#define replace_file rename
+#endif
+
+/* strndup: not in every C library (mingw's) */
+static char *dup_n(const char *s, size_t n) {
+  char *d = malloc(n + 1);
+  if (d) {
+    memcpy(d, s, n);
+    d[n] = '\0';
+  }
+  return d;
+}
+
 typedef struct {
   size_t start, end;
   char *text;
@@ -282,7 +315,7 @@ static char *indent_at(const char *text, size_t pos) {
   while (text[e] == ' ' || text[e] == '\t') {
     e++;
   }
-  return strndup(text + s, e - s);
+  return dup_n(text + s, e - s);
 }
 
 static size_t skip_blanks(const char *text, size_t pos) {
@@ -565,8 +598,8 @@ static void item_swap_edits(const char *text, const CTUI_JSON *arr, int i,
                             EDIT *edits, int *n) {
   size_t a0 = item_lead(text, arr, i), a1 = arr->items[i].end;
   size_t b0 = item_lead(text, arr, i + 1), b1 = arr->items[i + 1].end;
-  add_edit(edits, n, a0, a1, strndup(text + b0, b1 - b0));
-  add_edit(edits, n, b0, b1, strndup(text + a0, a1 - a0));
+  add_edit(edits, n, a0, a1, dup_n(text + b0, b1 - b0));
+  add_edit(edits, n, b0, b1, dup_n(text + a0, a1 - a0));
 }
 
 static int edit_cmp(const void *a, const void *b) {
@@ -883,7 +916,7 @@ static int write_file(const char *path, const char *text, mode_t mode,
   }
   int ok = done == len && fsync(fd) == 0;
   ok = close(fd) == 0 && ok;
-  if (!ok || rename(tmp, path) != 0) {
+  if (!ok || replace_file(tmp, path) != 0) {
     snprintf(err, err_cap, "%s: %s", path, strerror(errno ? errno : EIO));
     unlink(tmp);
     return -1;

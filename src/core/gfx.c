@@ -17,14 +17,79 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef _WIN32
+/* Windows: no terminal's graphics -- a window's go through the sink
+ * (vk/host.h), whose calls come before any of the terminal's transports.
+ * Those still build: stdout is never a terminal here, so t=s is never
+ * probed (g_kitty_shm_supported 0) and its calls below fail as they would
+ * without /dev/shm; images are heap buffers (UCRT's aligned ones) */
+#include <io.h>
+#include <malloc.h>
+#include <process.h>
+#define STDOUT_FILENO 1
+#define POLLIN 1
+#define POLLOUT 4
+#define MAP_FAILED ((void *)-1)
+#define PROT_READ 1
+#define PROT_WRITE 2
+#define MAP_SHARED 1
+struct pollfd {
+  int fd;
+  short events, revents;
+};
+static inline int isatty_(int fd) {
+  (void)fd;
+  return 0;
+}
+#define isatty isatty_
+static inline int poll(struct pollfd *p, unsigned n, int ms) {
+  (void)p, (void)n, (void)ms;
+  return -1;
+}
+static inline int shm_open(const char *name, int flags, int mode) {
+  (void)name, (void)flags, (void)mode;
+  errno = ENOSYS;
+  return -1;
+}
+static inline int shm_unlink(const char *name) {
+  (void)name;
+  return -1;
+}
+static inline void *mmap(void *at, size_t n, int prot, int flags, int fd,
+                         long off) {
+  (void)at, (void)n, (void)prot, (void)flags, (void)fd, (void)off;
+  return MAP_FAILED;
+}
+static inline int munmap(void *at, size_t n) {
+  (void)at, (void)n;
+  return -1;
+}
+static inline int ftruncate(int fd, long n) {
+  (void)fd, (void)n;
+  return -1;
+}
+static inline int link(const char *from, const char *to) {
+  (void)from, (void)to;
+  errno = ENOSYS;
+  return -1;
+}
+#define write(fd, buf, n) _write(fd, buf, (unsigned)(n))
+#define close _close
+#define unlink _unlink
+#define getpid _getpid
+#define aligned_alloc(a, n) _aligned_malloc(n, a)
+#define heap_free _aligned_free
+#else
+#include <poll.h>
+#include <sys/mman.h>
 #include <unistd.h>
+#define heap_free free
+#endif
 
 unsigned int ctui_gfx_detect_caps(void) {
   unsigned int caps = CTUI_GFX_ANSI16;
@@ -830,7 +895,7 @@ static void kitty_buf_release(KITTY_BUF *b) {
       unlink(path);
     }
   } else {
-    free(b->px);
+    heap_free(b->px);
   }
   *b = (KITTY_BUF){.fd = -1};
 }
@@ -851,7 +916,7 @@ static int kitty_buf_reserve(CTUI_GFX_KITTY_IMAGE *img, KITTY_BUF *b,
     if (px == NULL) {
       return 0;
     }
-    free(b->px);
+    heap_free(b->px);
     b->px = px;
     b->cap = cap;
     return 1;

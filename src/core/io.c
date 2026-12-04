@@ -36,7 +36,12 @@ static void sweep(void) {
 CTUI_IO_WATCH *ctui_io_watch(int fd, unsigned int events, CTUI_WIDGET *widget,
                              int (*handler)(CTUI_WIDGET *self,
                                             CTUI_EVENT *ev)) {
-  if (fd < 0 || fd >= FD_SETSIZE || events == 0 || handler == NULL) {
+#ifdef _WIN32
+  const int too_big = 0; /* no select() to outgrow */
+#else
+  const int too_big = fd >= FD_SETSIZE;
+#endif
+  if (fd < 0 || too_big || events == 0 || handler == NULL) {
     ctui_logf(E_WRN,
               "[CTUI:IO] - watch rejected @ tick %d (fd=%d, events=0x%x, "
               "handler=%s)\n",
@@ -76,6 +81,7 @@ void ctui_io_unwatch(CTUI_IO_WATCH *watch) {
   }
 }
 
+#ifndef _WIN32
 void ctui_io_fill(fd_set *rfds, fd_set *wfds, int *maxfd) {
   for (int i = 0; i < g_watch_count; i++) {
     CTUI_IO_WATCH *w = g_watches[i];
@@ -115,6 +121,31 @@ int ctui_io_ready(fd_set *rfds, fd_set *wfds, CTUI_IO_EVENT_DATA *data) {
   }
   return 0;
 }
+#else
+int ctui_io_handles(intptr_t *out, int max) {
+  int n = 0;
+  for (int i = 0; i < g_watch_count && n < max; i++) {
+    const CTUI_IO_WATCH *w = g_watches[i];
+    if (w->handler && (w->events & (CTUI_IO_READ | CTUI_IO_WRITE))) {
+      out[n++] = (intptr_t)w->fd;
+    }
+  }
+  return n;
+}
+
+int ctui_io_ready_handle(intptr_t h, CTUI_IO_EVENT_DATA *data) {
+  for (int i = 0; i < g_watch_count; i++) {
+    const CTUI_IO_WATCH *w = g_watches[i];
+    if (w->handler && (intptr_t)w->fd == h &&
+        (w->events & (CTUI_IO_READ | CTUI_IO_WRITE))) {
+      data->fd = w->fd;
+      data->ready = w->events & (CTUI_IO_READ | CTUI_IO_WRITE);
+      return 1;
+    }
+  }
+  return 0;
+}
+#endif
 
 int ctui_io_dispatch(CTUI_EVENT *ev) {
   CTUI_IO_EVENT_DATA *data = ev->event_data;
