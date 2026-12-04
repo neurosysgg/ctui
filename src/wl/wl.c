@@ -396,7 +396,8 @@ static int scale120(const CTUI_WL *wl) {
   return wl->vp && wl->scale120 ? wl->scale120 : wl->scale_int * 120;
 }
 
-static void mouse(CTUI_WL_DPY *d, CTUI_MOUSE_ACTION action, int button) {
+static void mouse_by(CTUI_WL_DPY *d, CTUI_MOUSE_ACTION action, int button,
+                     int sx, int sy) {
   if (!d->ptr_on) {
     return;
   }
@@ -412,8 +413,14 @@ static void mouse(CTUI_WL_DPY *d, CTUI_MOUSE_ACTION action, int button) {
   q.d.mouse.px = (int)d->px;
   q.d.mouse.py = (int)d->py;
   q.d.mouse.mods = mods_now(d);
+  q.d.mouse.scroll_x = sx;
+  q.d.mouse.scroll_y = sy;
   q.on = d->ptr_on;
   push(d, &q);
+}
+
+static void mouse(CTUI_WL_DPY *d, CTUI_MOUSE_ACTION action, int button) {
+  mouse_by(d, action, button, 0, 0);
 }
 
 /* the lowest button held, as a terminal reports a drag; -1 for none */
@@ -630,11 +637,25 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
   mouse(d, down ? CTUI_MOUSE_PRESS : CTUI_MOUSE_RELEASE, b);
 }
 
-/* a wheel's notch is 10 (wl_pointer's axis, before value120) */
+/* a wheel's notch is 10 in wl_pointer's axis amounts: so 12 value120s a
+ * unit, for what has no value120 (a touchpad, a compositor before 8) */
+#define AXIS_PER_CLICK 10.0
+
+static int to120(double axis) {
+  double v = axis * CTUI_SCROLL_CLICK / AXIS_PER_CLICK;
+  return (int)(v >= 0 ? v + 0.5 : v - 0.5);
+}
+
 static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time,
                      uint32_t axis, wl_fixed_t value) {
   (void)p, (void)time;
   CTUI_WL_DPY *d = data;
+  if (ctui_mouse_scroll_fine_on()) {
+    /* one CTUI_MOUSE_SCROLL at the frame's end */
+    *(axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? &d->ay : &d->ax) +=
+        wl_fixed_to_double(value);
+    return;
+  }
   if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) {
     return;
   }
@@ -647,7 +668,32 @@ static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time,
   }
 }
 
-static void ptr_frame(void *data, struct wl_pointer *p) { (void)data, (void)p; }
+/* the frame's scroll as one CTUI_MOUSE_SCROLL: the wheel's value120s
+ * where it sent them, else the axis amounts at 12 a unit */
+static void ptr_frame(void *data, struct wl_pointer *p) {
+  (void)p;
+  CTUI_WL_DPY *d = data;
+  int sx = d->got120 & 1 ? d->v120x : to120(d->ax);
+  int sy = d->got120 & 2 ? d->v120y : to120(d->ay);
+  d->ax = d->ay = 0;
+  d->v120x = d->v120y = d->got120 = 0;
+  if (ctui_mouse_scroll_fine_on() && (sx || sy)) {
+    mouse_by(d, CTUI_MOUSE_SCROLL, -1, sx, sy);
+  }
+}
+
+static void ptr_axis_value120(void *data, struct wl_pointer *p, uint32_t axis,
+                              int32_t v120) {
+  (void)p;
+  CTUI_WL_DPY *d = data;
+  if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+    d->v120y += v120;
+    d->got120 |= 2;
+  } else {
+    d->v120x += v120;
+    d->got120 |= 1;
+  }
+}
 static void ptr_axis_source(void *data, struct wl_pointer *p, uint32_t src) {
   (void)data, (void)p, (void)src;
 }
@@ -673,6 +719,7 @@ static const struct wl_pointer_listener k_ptr = {
     .axis_source = ptr_axis_source,
     .axis_stop = ptr_axis_stop,
     .axis_discrete = ptr_axis_discrete,
+    .axis_value120 = ptr_axis_value120,
 };
 
 /* --- the display's timing --- */
@@ -886,8 +933,9 @@ static void global(void *data, struct wl_registry *reg, uint32_t name,
         wl_registry_bind(reg, name, &xdg_wm_base_interface, MIN(version, 5u));
     xdg_wm_base_add_listener(d->wm, &k_wm, d);
   } else if (!strcmp(iface, wl_seat_interface.name) && !d->seat) {
-    /* 5: the pointer's frames and axis stops, before value120 */
-    d->seat = wl_registry_bind(reg, name, &wl_seat_interface, MIN(version, 5u));
+    /* 5: the pointer's frames and axis stops; 8: a wheel's value120 (fine
+     * scroll); not 9 (its relative direction: nothing to listen to) */
+    d->seat = wl_registry_bind(reg, name, &wl_seat_interface, MIN(version, 8u));
     wl_seat_add_listener(d->seat, &k_seat, d);
   } else if (!strcmp(iface, wl_output_interface.name) && version >= 4 &&
              (out = output_slot(d))) {

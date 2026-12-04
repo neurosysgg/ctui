@@ -57,6 +57,7 @@ struct CTUI_LINK {
   CTUI_LINK_DND_FN dnd;
   void *dnd_ctx;
   int dnd_can; /* the host sent DND_CAN (since its last RESET) */
+  int scroll_can; /* the host sent SCROLL_CAN (since its last RESET) */
   /* an OSC from the host for the loop (take()'s 2) */
   CTUI_OSC_EVENT_DATA osc;
   char *osc_text;
@@ -490,8 +491,17 @@ static const CTUI_GFX_SINK k_gfx = {
  * clusters as frames name them, the whole screen with the next grid's
  * first frame (take_grid), the frame in flight forgotten (its ack won't
  * come) */
+/* fine scroll asked of a host that offered it */
+static void want_scroll(void *ctx) {
+  CTUI_LINK *l = ctx;
+  if (l->scroll_can && ctui_mouse_scroll_fine_on()) {
+    send0(l, CTUI_LINK_SCROLL_WANT, NULL, 0);
+  }
+}
+
 static void take_reset(CTUI_LINK *l) {
   l->dnd_can = 0; /* a new host says again whether it does */
+  l->scroll_can = 0;
   if (l->told) {
     memset(l->told, 0, l->n_told);
   }
@@ -606,12 +616,18 @@ static int take(CTUI_LINK *l, long len, int fd) {
     take_reset(l);
     break;
   case CTUI_LINK_EVENT:
-    if (blen < sizeof l->ev) {
+    /* an older host's is shorter (no scroll_x/y): zeros for the rest */
+    if (blen < CTUI_LINK_EVENT_MIN) {
       r = -1;
       break;
     }
-    memcpy(&l->ev, body, sizeof l->ev);
+    memset(&l->ev, 0, sizeof l->ev);
+    memcpy(&l->ev, body, blen < sizeof l->ev ? blen : sizeof l->ev);
     r = 1;
+    break;
+  case CTUI_LINK_SCROLL_CAN:
+    l->scroll_can = 1;
+    want_scroll(l);
     break;
   case CTUI_LINK_APP:
     if (l->app) {
@@ -752,6 +768,7 @@ CTUI_LINK *ctui_link_open(int fd, unsigned mode, int *rows, int *cols,
   ctui_gfx_set_mode(mode);
   ctui_gfx_set_sink(&k_gfx, l);
   ctui_pointer_set_sink(pointer, l);
+  ctui_mouse_scroll_fine_set_sink(want_scroll, l);
   l->src = (CTUI_INPUT_SOURCE){.fd = fd, .next = src_next, .ctx = l};
   return l;
 }
@@ -770,6 +787,7 @@ void ctui_link_close(CTUI_LINK *l) {
     ctui_input_set_source(NULL);
     ctui_gfx_set_sink(NULL, NULL);
     ctui_pointer_set_sink(NULL, NULL);
+    ctui_mouse_scroll_fine_set_sink(NULL, NULL);
   }
   if (l->screen) {
     ctui_screen_set_sink(l->screen, NULL, NULL);

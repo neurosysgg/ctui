@@ -260,6 +260,55 @@ int main(void) {
   CTUI_MOUSE_EVENT_DATA *mg = ev.event_data;
   CTUI_TEST_ASSERT(t == CTUI_MOUSE_EVENT && mg->col == 3 && mg->px == 30,
                    "a click, with its pixels");
+
+  /* fine scroll: whole clicks to an app that didn't ask (the host offered
+   * after its HELLO), the amounts once it asks */
+  CTUI_MOUSE_EVENT_DATA sd = {.action = CTUI_MOUSE_SCROLL, .scroll_y = 60};
+  CTUI_EVENT sev = {.type = CTUI_MOUSE_EVENT, .event_data = &sd};
+  ctui_link_host_event(h, &sev);
+  t = app_step(&ev);
+  CTUI_TEST_ASSERT(t == CTUI_TICK_EVENT, "half a click: nothing yet");
+  ctui_link_host_event(h, &sev);
+  t = app_step(&ev);
+  mg = ev.event_data;
+  CTUI_TEST_ASSERT(t == CTUI_MOUSE_EVENT &&
+                       mg->action == CTUI_MOUSE_SCROLL_DOWN &&
+                       mg->scroll_y == 0,
+                   "two halves: one click down, as a terminal's");
+  sd.scroll_y = -240;
+  ctui_link_host_event(h, &sev);
+  int ups = 0;
+  while (app_step(&ev) == CTUI_MOUSE_EVENT &&
+         ((CTUI_MOUSE_EVENT_DATA *)ev.event_data)->action ==
+             CTUI_MOUSE_SCROLL_UP) {
+    ups++;
+  }
+  CTUI_TEST_ASSERT(ups == 2, "two clicks' worth up: two clicks (%d)", ups);
+  CTUI_TEST_ASSERT(!ctui_mouse_scroll_fine_on(), "fine scroll not asked yet");
+  ctui_mouse_scroll_fine();
+  ctui_link_host_read(h); /* its SCROLL_WANT */
+  sd.scroll_y = 15;
+  sd.scroll_x = -30;
+  ctui_link_host_event(h, &sev);
+  t = app_step(&ev);
+  mg = ev.event_data;
+  CTUI_TEST_ASSERT(t == CTUI_MOUSE_EVENT && mg->action == CTUI_MOUSE_SCROLL &&
+                       mg->scroll_y == 15 && mg->scroll_x == -30,
+                   "asked for: an eighth of a click as it is");
+  /* an older host's event: shorter, the scroll fields zero */
+  CTUI_LINK_M_EVENT older;
+  memset(&older, 0, sizeof older);
+  older.type = CTUI_MOUSE_EVENT;
+  older.d.mouse.action = CTUI_MOUSE_PRESS;
+  older.d.mouse.col = 7;
+  ctui_link_send(sv[1], CTUI_LINK_EVENT, &older, CTUI_LINK_EVENT_MIN, NULL, 0,
+                 -1);
+  t = app_step(&ev);
+  mg = ev.event_data;
+  CTUI_TEST_ASSERT(t == CTUI_MOUSE_EVENT && mg->col == 7 &&
+                       mg->scroll_x == 0 && mg->scroll_y == 0,
+                   "an older host's shorter event taken, the rest zero");
+
   CTUI_EVENT bad = {.type = CTUI_TICK_EVENT};
   CTUI_TEST_ASSERT(ctui_link_host_event(h, &bad) == -1,
                    "a tick isn't input: refused");

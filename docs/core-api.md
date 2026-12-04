@@ -371,7 +371,11 @@ addEventListener()-style: widgets register interest in one
   `button` (0 left, 1 middle, 2 right, `CTUI_MOUSE_BUTTON_BACK` /
   `_FORWARD` for a mouse's side buttons, 5-6 beyond), absolute
   `row/col`, `mods`, and `px/py` (the pixel in the window after
-  `ctui_mouse_pixels_enable()`, else -1). Only produced after
+  `ctui_mouse_pixels_enable()`, else -1), and for `CTUI_MOUSE_SCROLL`
+  (after `ctui_mouse_scroll_fine()`) `scroll_x/scroll_y`, the amount in
+  120ths of a click (`CTUI_SCROLL_CLICK`, + = down/right).
+  `ctui_scroll_clicks(&acc, v120)` turns those back into whole clicks
+  (or lines: one per 40 is 3 a click), keeping the rest. Only produced after
   `ctui_mouse_enable()` (`term.h`); every listener gets every report
   and hit-tests with `ctui_widget_contains()`.
 - `CTUI_FOCUS_EVENT_DATA` — `focused` (1 = the terminal window gained
@@ -565,6 +569,14 @@ above into the loop described in "Life of a frame".
   mode 1016): events then carry `px/py`, `row/col` still the cell
   under them (so hit tests are unchanged); for a brush on a picture.
   A no-op where the cell size in pixels is unknown.
+- `ctui_mouse_scroll_fine()` — scrolls as `CTUI_MOUSE_SCROLL` with their
+  amounts (a hi-res wheel's eighths, a touchpad's run) instead of
+  whole-click `SCROLL_UP/DOWN`, wherever the source has them: a window
+  of the app's own (src/wl binds wl_seat 8 for a wheel's value120; a
+  touchpad's axis at 12 a unit, a click being 10) and a host's link that
+  offers them. A terminal has no such report: `SCROLL_UP/DOWN` keep
+  coming there, so handle both. One-way (`ctui_shutdown()` resets it);
+  `ctui_mouse_scroll_fine_on()` says whether it was asked.
 - `ctui_cell_px(cw, ch)` — the cell size in pixels (TIOCGWINSZ), or
   what `ctui_cell_px_set(cw, ch)` set (tests; 0, 0 asks again); -1 when
   unknown. `ctui_drawn_cell_px()` falls back to it.
@@ -602,7 +614,13 @@ above into the loop described in "Life of a frame".
   into kitty's OSC 72). OSCs go over a link too: `ctui_link_osc()` is
   what the app would write to a terminal (the host's
   `CTUI_LINK_HOST_SINKS.osc`), `ctui_link_host_osc()` an answer, a
-  `CTUI_OSC_EVENT` in the app's loop.
+  `CTUI_OSC_EVENT` in the app's loop. Fine scroll too: the host offers it
+  after the app's HELLO and every RESET (`CTUI_LINK_SCROLL_CAN`), an app
+  that called `ctui_mouse_scroll_fine()` asks (`SCROLL_WANT`) and gets
+  `CTUI_MOUSE_SCROLL` as the host's `ctui_link_host_event()` was given
+  it; to every other app the host sends whole-click `SCROLL_UP/DOWN`
+  made from the amounts. An app takes an older host's shorter EVENT
+  (before `scroll_x/y`) with those zero.
 - Drawn by a host instead of a terminal: `link/hostwin.h`. Before
   `ctui_init()`, `ctui_hostwin_term()` takes the ctui-term pane the app
   runs in (`$CTUI_TERM_LINK`), `ctui_hostwin_open(title, app_id, w, h,

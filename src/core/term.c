@@ -365,6 +365,29 @@ void ctui_mouse_pixels_enable(void) {
             ctui_tick_advance());
 }
 
+int ctui_g_scroll_fine = 0;
+static void (*g_fine_sink)(void *ctx);
+static void *g_fine_ctx;
+
+void ctui_mouse_scroll_fine_set_sink(void (*fn)(void *ctx), void *ctx) {
+  g_fine_sink = fn;
+  g_fine_ctx = ctx;
+}
+
+void ctui_mouse_scroll_fine(void) {
+  if (ctui_g_scroll_fine) {
+    return;
+  }
+  ctui_g_scroll_fine = 1;
+  if (g_fine_sink) {
+    g_fine_sink(g_fine_ctx);
+  }
+  ctui_logf(E_INF, "[CTUI:TERM] - fine scrolling asked for @ tick %d\n",
+            ctui_tick_advance());
+}
+
+int ctui_mouse_scroll_fine_on(void) { return ctui_g_scroll_fine; }
+
 static int g_cell_w = 0, g_cell_h = 0;
 
 void ctui_cell_px_set(int cw, int ch) {
@@ -455,6 +478,7 @@ void ctui_shutdown(void) {
   }
   g_mouse_enabled = g_focus_enabled = g_kitty_keys_enabled = 0;
   ctui_g_mouse_pixels = 0;
+  ctui_g_scroll_fine = 0;
 }
 
 void ctui_get_termsize(/*ref*/ int *rows, /*ref*/ int *cols) {

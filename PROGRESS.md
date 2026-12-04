@@ -237,6 +237,34 @@ terminal resize.
 
 ## Fixed / addressed
 
+- [x] **Fine scroll: `CTUI_MOUSE_SCROLL`, `ctui_mouse_scroll_fine()`**
+  (2026-12-04, ctui-wm's notes/mouse.md s1: a hi-res wheel's eighths and
+  a touchpad's run were rounded into whole clicks in `wl.c`, so nothing
+  could move by less than a click). `CTUI_MOUSE_EVENT_DATA` grew
+  `scroll_x/scroll_y` (120ths of a click, `CTUI_SCROLL_CLICK`, + =
+  down/right) and the action `CTUI_MOUSE_SCROLL`, sent only to an app
+  that asked with `ctui_mouse_scroll_fine()` -- every other one keeps
+  whole-click `SCROLL_UP/DOWN`. src/wl binds wl_seat up to 8 for a
+  wheel's `axis_value120`, gathers a pointer frame's axis amounts and
+  sends one `CTUI_MOUSE_SCROLL` at its end (value120 from a wheel, a
+  touchpad's axis at 12 a unit -- a click is 10 there); without fine
+  scroll the old path is untouched. The link: the host offers it after
+  HELLO and each RESET (`CTUI_LINK_SCROLL_CAN`, host -> app; an older app
+  logs the type and goes on), an app that wants it answers
+  `CTUI_LINK_SCROLL_WANT` (only to a host that offered, so an older host
+  never sees it), and `ctui_link_host_event()` turns a `CTUI_MOUSE_SCROLL`
+  into whole clicks for every app that didn't ask
+  (`ctui_scroll_clicks()`: the rest kept, dropped on a turn). An EVENT
+  from an older host is shorter: the app takes it from
+  `CTUI_LINK_EVENT_MIN` on, the new fields zero; an older app reads only
+  the prefix of a newer host's. No link version bump: both ways still
+  work. The sink pattern (`ctui_mouse_scroll_fine_set_sink()`) tells the
+  link when an app asks after its HELLO. tests: event_test (the clicks'
+  arithmetic), link_test (half clicks, clicks both ways, asked for, an
+  older host's event), present_test (a virtual pointer in the headless
+  sway: a wheel's click as SCROLL_DOWN, then as 120, a touchpad's 1.25
+  as 15).
+
 - [x] **kitty's feature query: `CTUI_KITTY_GFX.e`** (2026-12-03, kitty
   0.51.1's "kitty as the spec" pass). kitty 0.50 added the graphics key
   `e`: `a=q,i=N,e=ACTION,...` asks whether an action and the other keys

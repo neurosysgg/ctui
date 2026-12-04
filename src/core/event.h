@@ -79,7 +79,16 @@ typedef enum {
                       * CTUI_MOUSE_TRACK_ANY or _DRAG */
   CTUI_MOUSE_SCROLL_UP,
   CTUI_MOUSE_SCROLL_DOWN,
+  CTUI_MOUSE_SCROLL, /* a scroll by scroll_x / scroll_y, finer than a click
+                      * (a hi-res wheel, a touchpad): only after
+                      * ctui_mouse_scroll_fine() (core/term.h), and then
+                      * instead of SCROLL_UP/DOWN where the source has the
+                      * amounts (a window, a host's link); a terminal still
+                      * sends SCROLL_UP/DOWN */
 } CTUI_MOUSE_ACTION;
+
+/* a wheel click's worth of scroll_x / scroll_y (Wayland's value120) */
+#define CTUI_SCROLL_CLICK 120
 
 /* CTUI_MOUSE_EVENT_DATA.button for a mouse's side buttons (X11's 8 and 9,
  * SGR's 128 and 129) */
@@ -97,7 +106,16 @@ typedef struct {
                  * ctui_mouse_pixels_enable(), else -1; outside it
                  * (negative, past the edge) while dragging out */
   unsigned int mods; /* CTUI_MOD_* */
+  /* CTUI_MOUSE_SCROLL's amounts in 120ths of a click (CTUI_SCROLL_CLICK),
+   * + = down / right; 0 for every other action */
+  int scroll_x, scroll_y;
 } CTUI_MOUSE_EVENT_DATA;
+
+/* v120 (a CTUI_MOUSE_SCROLL's scroll_y, or scroll_x) added to *acc: the
+ * whole clicks it makes, signed (+ = down / right), the rest kept in *acc
+ * for the next one. For what moves by clicks (or lines: 3 a click = one
+ * per 40) fed by fine amounts. A change of direction drops the rest */
+int ctui_scroll_clicks(int *acc, int v120);
 
 typedef struct {
   int focused; /* 1 = the terminal window gained keyboard focus, 0 = lost it */

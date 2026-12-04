@@ -27,6 +27,8 @@ struct CTUI_LINK_HOST {
   uint32_t n_clusters;
   char *buf;
   unsigned dropped; /* events that found the socket full */
+  int scroll_fine;  /* the app said SCROLL_WANT */
+  int scroll_acc;   /* else CTUI_MOUSE_SCROLL's rest, short of a click */
   int ack_owed;     /* an ack that found it full: sent at the next chance */
 };
 
@@ -49,11 +51,18 @@ CTUI_LINK_HOST *ctui_link_host_new(int fd, const CTUI_LINK_HOST_SINKS *sinks) {
   return h;
 }
 
+/* fine scroll offered: the app says if it wants it */
+static void offer(CTUI_LINK_HOST *h) {
+  h->scroll_fine = h->scroll_acc = 0;
+  ctui_link_send(h->fd, CTUI_LINK_SCROLL_CAN, NULL, 0, NULL, 0, -1);
+}
+
 CTUI_LINK_HOST *ctui_link_host_adopt(int fd,
                                      const CTUI_LINK_HOST_SINKS *sinks) {
   CTUI_LINK_HOST *h = ctui_link_host_new(fd, sinks);
   if (h) {
     h->hello = 1;
+    offer(h);
     ctui_logf(E_INF, "[CTUI:LINK] - a link adopted (fd %d) @ tick %d\n", fd,
               ctui_tick_advance());
   }
@@ -78,7 +87,11 @@ int ctui_link_host_reset(CTUI_LINK_HOST *h) {
   }
   h->ack_owed = 0;
   ctui_logf(E_INF, "[CTUI:LINK] - reset sent @ tick %d\n", ctui_tick_advance());
-  return ctui_link_send(h->fd, CTUI_LINK_RESET, NULL, 0, NULL, 0, -1);
+  int r = ctui_link_send(h->fd, CTUI_LINK_RESET, NULL, 0, NULL, 0, -1);
+  if (r == 0) {
+    offer(h);
+  }
+  return r;
 }
 
 void ctui_link_host_free(CTUI_LINK_HOST *h) {
@@ -368,8 +381,12 @@ static int take(CTUI_LINK_HOST *h, long len, int fd) {
       return -1;
     }
     h->hello = 1;
+    offer(h);
     return 0;
   }
+  case CTUI_LINK_SCROLL_WANT:
+    h->scroll_fine = 1;
+    return 0;
   case CTUI_LINK_FRAME:
     return frame(h, body, n);
   case CTUI_LINK_CLUSTER:
@@ -465,6 +482,8 @@ int ctui_link_host_read(CTUI_LINK_HOST *h) {
   }
 }
 
+static int send_event(CTUI_LINK_HOST *h, const CTUI_LINK_M_EVENT *m);
+
 int ctui_link_host_event(CTUI_LINK_HOST *h, const CTUI_EVENT *ev) {
   CTUI_LINK_M_EVENT m;
   memset(&m, 0, sizeof m);
@@ -476,6 +495,17 @@ int ctui_link_host_event(CTUI_LINK_HOST *h, const CTUI_EVENT *ev) {
     break;
   case CTUI_MOUSE_EVENT:
     m.d.mouse = *(const CTUI_MOUSE_EVENT_DATA *)ev->event_data;
+    if (m.d.mouse.action == CTUI_MOUSE_SCROLL && !h->scroll_fine) {
+      /* an app that didn't ask: its whole clicks, as a terminal's */
+      int n = ctui_scroll_clicks(&h->scroll_acc, m.d.mouse.scroll_y);
+      m.d.mouse.action = n < 0 ? CTUI_MOUSE_SCROLL_UP : CTUI_MOUSE_SCROLL_DOWN;
+      m.d.mouse.scroll_x = m.d.mouse.scroll_y = 0;
+      int r = 0;
+      for (int i = 0; i < (n < 0 ? -n : n) && r == 0; i++) {
+        r = send_event(h, &m);
+      }
+      return r;
+    }
     break;
   case CTUI_FOCUS_EVENT:
     m.d.focus = *(const CTUI_FOCUS_EVENT_DATA *)ev->event_data;
@@ -483,8 +513,12 @@ int ctui_link_host_event(CTUI_LINK_HOST *h, const CTUI_EVENT *ev) {
   default:
     return -1;
   }
+  return send_event(h, &m);
+}
+
+static int send_event(CTUI_LINK_HOST *h, const CTUI_LINK_M_EVENT *m) {
   ack(h);
-  if (ctui_link_send(h->fd, CTUI_LINK_EVENT, &m, sizeof m, NULL, 0, -1) != 0) {
+  if (ctui_link_send(h->fd, CTUI_LINK_EVENT, m, sizeof *m, NULL, 0, -1) != 0) {
     if (h->dropped++ % 64 == 0) {
       ctui_logf(E_WRN, "[CTUI:LINK] - an app's input dropped (%u so far)\n",
                 h->dropped);

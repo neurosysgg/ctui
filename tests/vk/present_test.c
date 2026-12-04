@@ -393,8 +393,29 @@ static void vp_button(int down) {
   wl_display_roundtrip(g_vp.dpy);
 }
 
+/* a wheel's click down (discrete: value120 120), or a touchpad's run of
+ * value (finger: no value120) */
+static void vp_wheel(void) {
+  uint32_t t = (uint32_t)now_ms();
+  zwlr_virtual_pointer_v1_axis_source(g_vp.p, WL_POINTER_AXIS_SOURCE_WHEEL);
+  zwlr_virtual_pointer_v1_axis_discrete(g_vp.p, t, WL_POINTER_AXIS_VERTICAL_SCROLL,
+                                        wl_fixed_from_int(10), 1);
+  zwlr_virtual_pointer_v1_frame(g_vp.p);
+  wl_display_roundtrip(g_vp.dpy);
+}
+
+static void vp_finger(double value) {
+  uint32_t t = (uint32_t)now_ms();
+  zwlr_virtual_pointer_v1_axis_source(g_vp.p, WL_POINTER_AXIS_SOURCE_FINGER);
+  zwlr_virtual_pointer_v1_axis(g_vp.p, t, WL_POINTER_AXIS_VERTICAL_SCROLL,
+                               wl_fixed_from_double(value));
+  zwlr_virtual_pointer_v1_frame(g_vp.p);
+  wl_display_roundtrip(g_vp.dpy);
+}
+
 /* what the app heard while the host ran for ms */
 typedef struct {
+  int up, down, fine, fine_y; /* scrolls: whole clicks, fine ones (summed) */
   int press, release, motion, resize, focus, close;
   int row, col; /* the last mouse event's */
   int rows, cols; /* the last resize's */
@@ -413,6 +434,12 @@ static HEARD host_run(long ms) {
       h.press += m->action == CTUI_MOUSE_PRESS;
       h.release += m->action == CTUI_MOUSE_RELEASE;
       h.motion += m->action == CTUI_MOUSE_MOTION;
+      h.up += m->action == CTUI_MOUSE_SCROLL_UP;
+      h.down += m->action == CTUI_MOUSE_SCROLL_DOWN;
+      if (m->action == CTUI_MOUSE_SCROLL) {
+        h.fine++;
+        h.fine_y += m->scroll_y;
+      }
       h.row = m->row;
       h.col = m->col;
     } else if (ev.type == CTUI_RESIZE_EVENT) {
@@ -427,6 +454,49 @@ static HEARD host_run(long ms) {
     }
   }
   return h;
+}
+
+/* the wheel in a window: whole clicks, then (ctui_mouse_scroll_fine) the
+ * amounts -- value120 from a wheel, a touchpad's at 12 a unit. Last: fine
+ * scroll can't be turned off again */
+static void test_host_scroll(void) {
+  if (vp_open() != 0) {
+    CTUI_TEST_ASSERT(0, "a virtual pointer");
+    vp_close();
+    return;
+  }
+  char err[200] = "";
+  int rows = 0, cols = 0;
+  CTUI_HOST *h = ctui_host_open("t", "framed", 400, 300, &rows, &cols, err,
+                                sizeof err);
+  CTUI_TEST_ASSERT(h != NULL, "a host window (%s)", err);
+  if (!h) {
+    vp_close();
+    return;
+  }
+  CTUI_SCREEN *s = ctui_screen_create(rows, cols);
+  ctui_host_attach(h, s);
+  ctui_screen_flush(s);
+  host_run(300);
+  vp_at(300, 250);
+  host_run(100);
+  vp_wheel();
+  HEARD e = host_run(150);
+  CTUI_TEST_ASSERT(e.down == 1 && e.fine == 0,
+                   "a wheel's click: SCROLL_DOWN (%d, fine %d)", e.down,
+                   e.fine);
+  ctui_mouse_scroll_fine();
+  vp_wheel();
+  e = host_run(150);
+  CTUI_TEST_ASSERT(e.fine == 1 && e.fine_y == CTUI_SCROLL_CLICK && e.down == 0,
+                   "fine: the click as 120 (%d, %d)", e.fine, e.fine_y);
+  vp_finger(1.25);
+  e = host_run(150);
+  CTUI_TEST_ASSERT(e.fine == 1 && e.fine_y == 15,
+                   "fine: a touchpad's 1.25 as an eighth, 15 (%d)", e.fine_y);
+  ctui_host_close(h);
+  ctui_screen_free(s);
+  vp_close();
 }
 
 /* the compositor's close (sway's kill): the app's to decide when it asked
@@ -595,6 +665,7 @@ int main(void) {
     test_host();
     test_host_frame();
     test_host_close();
+    test_host_scroll();
   }
   headless_stop();
   return ctui_test_summary();

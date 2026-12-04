@@ -27,6 +27,8 @@ extern CTUI_APP *ctui_g_app;
 /* 1 once ctui_mouse_pixels_enable() (term.c) asked for SGR-Pixels
  * reports: resolve_mouse() (input.c) then reads pixels, not cells */
 extern int ctui_g_mouse_pixels;
+/* 1 once ctui_mouse_scroll_fine() (term.c) asked for CTUI_MOUSE_SCROLL */
+extern int ctui_g_scroll_fine;
 
 /* a mouse event's dispatch begins / ends (ctui_handle_event(), event.c):
  * the pointer's shape claims are collected between the two and settled

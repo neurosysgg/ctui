@@ -273,3 +273,13 @@ int ctui_handle_event(CTUI_EVENT *ev) {
             ctui_tick_advance(), changed);
   return changed;
 }
+
+int ctui_scroll_clicks(int *acc, int v120) {
+  if ((v120 > 0 && *acc < 0) || (v120 < 0 && *acc > 0)) {
+    *acc = 0; /* turned round: the old way's rest isn't the new way's */
+  }
+  *acc += v120;
+  int n = *acc / CTUI_SCROLL_CLICK;
+  *acc -= n * CTUI_SCROLL_CLICK;
+  return n;
+}

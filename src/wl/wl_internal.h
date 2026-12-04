@@ -118,7 +118,11 @@ struct CTUI_WL_DPY {
   /* a left press a frame's edge took (ctui_wl_frame_edges): its release
    * isn't the app's either */
   int edge_grab;
-  double scroll;
+  double scroll; /* whole clicks' worth (10 a click), without fine scroll */
+  /* this pointer frame's scroll, for CTUI_MOUSE_SCROLL: the axis amounts
+   * and, from a wheel (wl_seat 8), its value120s (got120: they came) */
+  double ax, ay;
+  int v120x, v120y, got120;
 
   CTUI_WL_QEV queue[CTUI_WL_QUEUE];
   unsigned head, count;

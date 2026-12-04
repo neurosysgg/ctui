@@ -42,6 +42,19 @@ void ctui_mouse_enable(int track_motion);
  * logged, where the cell size in pixels is unknown (no ws_xpixel). Off
  * again with the mouse at ctui_shutdown(). */
 void ctui_mouse_pixels_enable(void);
+/* asks for CTUI_MOUSE_SCROLL (core/event.h): scrolls by their amounts in
+ * 120ths of a click instead of whole-click SCROLL_UP/DOWN, wherever the
+ * source has them -- a window of the app's own (src/wl: a hi-res wheel's
+ * eighths, a touchpad's run) and a host's link that offers them (an older
+ * host doesn't: whole clicks still). A terminal has no such report, so
+ * SCROLL_UP/DOWN keep coming there: handle both. For what can move by
+ * less than a click (a line at a time, a pixel offset); one-way, before or
+ * after ctui_mouse_enable(). ctui_mouse_scroll_fine_on() says if asked */
+void ctui_mouse_scroll_fine(void);
+int ctui_mouse_scroll_fine_on(void);
+/* who's told when ctui_mouse_scroll_fine() turns it on (a link: it asks
+ * its host); NULL: nobody */
+void ctui_mouse_scroll_fine_set_sink(void (*fn)(void *ctx), void *ctx);
 /* styled and coloured underlines (core/cell.h's CTUI_ATTR_UL(), ul_mode)
  * written as SGR 4:N / 58 (on) or as plain underlines (off). By default
  * on for kitty and the terminals known to draw them (ghostty, WezTerm,

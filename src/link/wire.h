@@ -10,6 +10,7 @@
 #include "ctui.h"
 #include "link.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define CTUI_LINK_MAGIC 0x4b4c5443u /* "CTLK" */
@@ -45,6 +46,9 @@ enum {
   CTUI_LINK_OSC_OUT,   /* CTUI_LINK_M_OSC + its text, NUL-terminated: an OSC
                         * the app would write to a terminal; only after
                         * DND_CAN, as DND_ASK */
+  CTUI_LINK_SCROLL_WANT, /* nothing: the app takes CTUI_MOUSE_SCROLL
+                          * (ctui_mouse_scroll_fine()); only to a host that
+                          * sent SCROLL_CAN */
   /* host -> app */
   CTUI_LINK_GRID = 32, /* CTUI_LINK_M_GRID + an fd: the cells */
   CTUI_LINK_ACK,       /* nothing: the frame in flight was taken */
@@ -59,6 +63,11 @@ enum {
                         * fd: DATA's, SEND's) */
   CTUI_LINK_OSC_IN,    /* CTUI_LINK_M_OSC + its text: an OSC a terminal
                         * would answer with, a CTUI_OSC_EVENT for the app */
+  CTUI_LINK_SCROLL_CAN, /* nothing: the host would send CTUI_MOUSE_SCROLL,
+                         * after its HELLO and every RESET; an app that
+                         * wants them says SCROLL_WANT, every other one gets
+                         * them as whole-click SCROLL_UP/DOWN (an older
+                         * app logs the type it doesn't know) */
   /* either way: the app's own, bytes the link only carries */
   CTUI_LINK_APP = 64,
 };
@@ -125,6 +134,9 @@ typedef struct {
     CTUI_FOCUS_EVENT_DATA focus;
   } d;
 } CTUI_LINK_M_EVENT;
+/* an EVENT from a host of the build before the mouse's scroll_x/y: the
+ * shortest an app takes (the rest zero) */
+#define CTUI_LINK_EVENT_MIN offsetof(CTUI_LINK_M_EVENT, d.mouse.scroll_x)
 
 /* a DND message's body (len bytes): its fields into *m, its mimes (in
  * body, NUL-terminated); NULL when it's broken */
