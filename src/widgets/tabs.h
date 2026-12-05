@@ -32,6 +32,7 @@ typedef struct {
   int page; /* the last render's rows (vertical) */
   int menu_item; /* the item the last right click was on */
   int hover;     /* 1 + the item under the pointer (0: none) */
+  int scroll_acc; /* a fine scroll's rest, short of a step */
 } CTUI_TABS;
 
 enum {

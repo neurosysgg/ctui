@@ -171,11 +171,13 @@ int ctui_table_mouse(CTUI_TABLE *t, const CTUI_WIDGET *self,
     return hovered ? CTUI_TABLE_HOVER : CTUI_TABLE_NONE;
   }
   t->page = body_rows(t, self->h);
-  if (m->action == CTUI_MOUSE_SCROLL_UP) {
-    return move(t, t->selected - 3);
-  }
-  if (m->action == CTUI_MOUSE_SCROLL_DOWN) {
-    return move(t, t->selected + 3);
+  if (m->action == CTUI_MOUSE_SCROLL_UP ||
+      m->action == CTUI_MOUSE_SCROLL_DOWN || m->action == CTUI_MOUSE_SCROLL) {
+    int by = ctui_scroll_lines(&t->scroll_acc, m, 3);
+    if (by) {
+      return move(t, t->selected + by);
+    }
+    return hovered ? CTUI_TABLE_HOVER : CTUI_TABLE_NONE;
   }
   if (m->action != CTUI_MOUSE_PRESS || (m->button != 0 && m->button != 2)) {
     return hovered ? CTUI_TABLE_HOVER : CTUI_TABLE_NONE;

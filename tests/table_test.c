@@ -215,6 +215,20 @@ int main(void) {
   click(&app, screen, 5, 5, -1, CTUI_MOUSE_SCROLL_DOWN);
   CTUI_TEST_ASSERT(t.selected == 6, "the wheel moves three rows (%d)",
                    t.selected);
+  {
+    CTUI_MOUSE_EVENT_DATA fm = {.action = CTUI_MOUSE_SCROLL,
+                                .button = -1,
+                                .row = 5,
+                                .col = 5,
+                                .scroll_y = -40};
+    CTUI_EVENT fev = {.type = CTUI_MOUSE_EVENT,
+                      .scope = CTUI_EVENT_SCOPE_GLOBAL,
+                      .ev_source = "input",
+                      .event_data = &fm};
+    ctui_handle_event(&fev);
+    CTUI_TEST_ASSERT(t.selected == 5, "a fine scroll up of 40: a row (%d)",
+                     t.selected);
+  }
   strcpy(got, "none");
   click(&app, screen, 9, 28, 0, CTUI_MOUSE_PRESS);
   CTUI_TEST_ASSERT(!strcmp(got, "none"), "a click outside is ignored");

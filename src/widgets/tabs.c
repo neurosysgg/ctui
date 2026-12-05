@@ -115,8 +115,10 @@ int ctui_tabs_mouse(CTUI_TABS *t, const CTUI_WIDGET *self,
   if (!ctui_widget_contains(self, m->row, m->col)) {
     return hovered ? CTUI_TABS_HOVER : CTUI_TABS_NONE;
   }
-  if (m->action == CTUI_MOUSE_SCROLL_UP || m->action == CTUI_MOUSE_SCROLL_DOWN) {
-    return move(t, m->action == CTUI_MOUSE_SCROLL_UP ? -1 : 1, t->selected);
+  if (m->action == CTUI_MOUSE_SCROLL_UP ||
+      m->action == CTUI_MOUSE_SCROLL_DOWN || m->action == CTUI_MOUSE_SCROLL) {
+    int by = ctui_scroll_lines(&t->scroll_acc, m, 1);
+    return by ? move(t, by < 0 ? -1 : 1, t->selected) : CTUI_TABS_NONE;
   }
   if (m->action != CTUI_MOUSE_PRESS || (m->button != 0 && m->button != 2) ||
       hit < 0) {

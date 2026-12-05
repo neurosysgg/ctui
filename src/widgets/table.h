@@ -66,6 +66,7 @@ typedef struct {
   CTUI_SCROLLBAR bar;
   /* under the pointer: 1 + a row, 1 + a header's column (0: none) */
   int hover, hover_head;
+  int scroll_acc; /* a fine scroll's rest, short of a row */
 } CTUI_TABLE;
 
 /* what a key or a click did */

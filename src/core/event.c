@@ -283,3 +283,16 @@ int ctui_scroll_clicks(int *acc, int v120) {
   *acc -= n * CTUI_SCROLL_CLICK;
   return n;
 }
+
+int ctui_scroll_lines(int *acc, const CTUI_MOUSE_EVENT_DATA *m, int per_click) {
+  switch (m->action) {
+  case CTUI_MOUSE_SCROLL_UP:
+    return -per_click;
+  case CTUI_MOUSE_SCROLL_DOWN:
+    return per_click;
+  case CTUI_MOUSE_SCROLL:
+    return ctui_scroll_clicks(acc, m->scroll_y * per_click);
+  default:
+    return 0;
+  }
+}

@@ -295,7 +295,7 @@ static int hover(CTUI_POPMENU *m, int k, int i) {
 
 int ctui_popmenu_mouse(CTUI_POPMENU *m, const CTUI_MOUSE_EVENT_DATA *ms) {
   if (m->depth == 0 || ms->action == CTUI_MOUSE_SCROLL_UP ||
-      ms->action == CTUI_MOUSE_SCROLL_DOWN) {
+      ms->action == CTUI_MOUSE_SCROLL_DOWN || ms->action == CTUI_MOUSE_SCROLL) {
     return CTUI_POPMENU_NONE;
   }
   int i, k = hit(m, ms->row, ms->col, &i);

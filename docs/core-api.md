@@ -375,7 +375,12 @@ addEventListener()-style: widgets register interest in one
   (after `ctui_mouse_scroll_fine()`) `scroll_x/scroll_y`, the amount in
   120ths of a click (`CTUI_SCROLL_CLICK`, + = down/right).
   `ctui_scroll_clicks(&acc, v120)` turns those back into whole clicks
-  (or lines: one per 40 is 3 a click), keeping the rest. Only produced after
+  (or lines: one per 40 is 3 a click), keeping the rest;
+  `ctui_scroll_lines(&acc, m, per_click)` takes any mouse event and gives
+  its steps (a terminal's click: per_click, a fine scroll: its share, 0
+  for anything else) -- the table, textview, form and tabs widgets go by
+  it, each with a `scroll_acc` of its own, so an app that asks for fine
+  scroll gets rows a third of a click apart from them. Only produced after
   `ctui_mouse_enable()` (`term.h`); every listener gets every report
   and hit-tests with `ctui_widget_contains()`.
 - `CTUI_FOCUS_EVENT_DATA` — `focused` (1 = the terminal window gained

@@ -69,6 +69,7 @@ typedef struct {
    * the first one shown, and where it was drawn (widget cells) */
   int list, list_pick, list_top;
   int list_x, list_y, list_w, list_h;
+  int scroll_acc; /* a fine scroll's rest, short of a step */
 } CTUI_FORM;
 
 /* a choice's list is down: it takes the keys (Esc, Enter included) */

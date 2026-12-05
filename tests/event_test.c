@@ -340,6 +340,22 @@ static void test_scroll_clicks(void) {
                    "turned round: the old way's rest dropped");
   a = ctui_scroll_clicks(&acc, -20);
   CTUI_TEST_ASSERT(a == -1 && acc == 0, "a click up");
+
+  CTUI_MOUSE_EVENT_DATA m = {.action = CTUI_MOUSE_SCROLL, .scroll_y = 30};
+  a = ctui_scroll_lines(&acc, &m, 3);
+  m.scroll_y = 15;
+  b = ctui_scroll_lines(&acc, &m, 3);
+  m.scroll_y = 120;
+  c = ctui_scroll_lines(&acc, &m, 3);
+  CTUI_TEST_ASSERT(a == 0 && b == 1 && c == 3 && acc == 15,
+                   "scroll lines: one per 40, a click three (%d %d %d)", a, b,
+                   c);
+  m.action = CTUI_MOUSE_SCROLL_UP;
+  a = ctui_scroll_lines(&acc, &m, 3);
+  m.action = CTUI_MOUSE_PRESS;
+  b = ctui_scroll_lines(&acc, &m, 3);
+  CTUI_TEST_ASSERT(a == -3 && b == 0,
+                   "a terminal's click up: three; a press: 0");
 }
 
 int main(void) {

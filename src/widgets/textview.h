@@ -32,6 +32,7 @@ typedef struct {
   /* wrapped, the bar's numbers: every row at bar_width columns, and the
    * rows above line bar_top (kept up as the view moves) */
   int bar_width, bar_total, bar_top, bar_above;
+  int scroll_acc; /* a fine scroll's rest, short of a row */
 } CTUI_TEXTVIEW;
 
 /* shows text (len bytes, the app's), from the top: 0, or -1 without

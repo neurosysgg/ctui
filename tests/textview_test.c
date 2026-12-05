@@ -125,6 +125,14 @@ int main(void) {
                    .event_data = &m};
   ctui_handle_event(&ev);
   CTUI_TEST_ASSERT(tv.top == 1, "the wheel scrolls three (%d)", tv.top);
+  m.action = CTUI_MOUSE_SCROLL;
+  m.scroll_y = 30;
+  ctui_handle_event(&ev);
+  int short_of_a_row = tv.top;
+  ctui_handle_event(&ev);
+  CTUI_TEST_ASSERT(short_of_a_row == 1 && tv.top == 2,
+                   "a fine scroll: a row per 40 (%d %d)", short_of_a_row,
+                   tv.top);
 
   tv.wrap = 1;
   tv.top = 0;

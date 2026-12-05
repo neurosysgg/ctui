@@ -297,13 +297,8 @@ int ctui_textview_mouse(CTUI_TEXTVIEW *tv, const CTUI_WIDGET *self,
   if (!ctui_widget_contains(self, m->row, m->col)) {
     return 0;
   }
-  if (m->action == CTUI_MOUSE_SCROLL_UP) {
-    return scroll(tv, -3);
-  }
-  if (m->action == CTUI_MOUSE_SCROLL_DOWN) {
-    return scroll(tv, 3);
-  }
-  return 0;
+  int by = ctui_scroll_lines(&tv->scroll_acc, m, 3);
+  return by ? scroll(tv, by) : 0;
 }
 
 void ctui_textview_render(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp) {

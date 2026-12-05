@@ -264,6 +264,18 @@ terminal resize.
   older host's event), present_test (a virtual pointer in the headless
   sway: a wheel's click as SCROLL_DOWN, then as 120, a touchpad's 1.25
   as 15).
+- [x] **The widgets take fine scroll: `ctui_scroll_lines()`** (2026-12-05,
+  ctui-wm's notes/mouse.md s2). `ctui_scroll_lines(&acc, m, per_click)`
+  gives a mouse event's vertical steps: `SCROLL_UP/DOWN` -/+per_click, a
+  `CTUI_MOUSE_SCROLL` its scroll_y's share (one step per 120/per_click, the
+  rest kept as `ctui_scroll_clicks()` keeps it), anything else 0. The
+  table and textview move a row per 40 (3 a click, as before), the form
+  (focus, a dropped list) and tabs a step per click; each keeps its rest
+  in a new `scroll_acc` field; the popmenu ignores fine scroll as it
+  ignores the wheel. So an app that asks for fine scroll loses nothing in
+  these. tests: event_test (lines per 40, a terminal's click, a press),
+  table_test (a fine scroll up of 40: a row), textview_test (30 + 30: a
+  row).
 
 - [x] **kitty's feature query: `CTUI_KITTY_GFX.e`** (2026-12-03, kitty
   0.51.1's "kitty as the spec" pass). kitty 0.50 added the graphics key

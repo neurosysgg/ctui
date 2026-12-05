@@ -117,6 +117,13 @@ typedef struct {
  * per 40) fed by fine amounts. A change of direction drops the rest */
 int ctui_scroll_clicks(int *acc, int v120);
 
+/* m's vertical scroll in steps, per_click of them a wheel click: a
+ * SCROLL_UP/DOWN is -/+per_click, a CTUI_MOUSE_SCROLL its scroll_y's share
+ * (one step per CTUI_SCROLL_CLICK / per_click, the rest kept in *acc as
+ * ctui_scroll_clicks() keeps it), anything else 0. A list's rows: 3 a
+ * click, one per 40 of a hi-res wheel or a touchpad */
+int ctui_scroll_lines(int *acc, const CTUI_MOUSE_EVENT_DATA *m, int per_click);
+
 typedef struct {
   int focused; /* 1 = the terminal window gained keyboard focus, 0 = lost it */
 } CTUI_FOCUS_EVENT_DATA;

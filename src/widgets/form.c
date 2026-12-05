@@ -337,9 +337,14 @@ static int list_mouse(CTUI_FORM *f, const CTUI_WIDGET *self,
                       const CTUI_MOUSE_EVENT_DATA *m) {
   int i = list_at(f, self, m->row, m->col);
   const CTUI_FORM_ROW *r = &f->rows[f->list - 1];
-  if (m->action == CTUI_MOUSE_SCROLL_UP || m->action == CTUI_MOUSE_SCROLL_DOWN) {
+  if (m->action == CTUI_MOUSE_SCROLL_UP ||
+      m->action == CTUI_MOUSE_SCROLL_DOWN || m->action == CTUI_MOUSE_SCROLL) {
+    int by = ctui_scroll_lines(&f->scroll_acc, m, 1);
+    if (!by) {
+      return CTUI_FORM_NONE;
+    }
     int rows = f->list_h > 2 ? f->list_h - 2 : 1;
-    int top = f->list_top + (m->action == CTUI_MOUSE_SCROLL_UP ? -1 : 1);
+    int top = f->list_top + by;
     top = top > r->option_count - rows ? r->option_count - rows : top;
     f->list_top = top < 0 ? 0 : top;
     return CTUI_FORM_MOVED;
@@ -392,8 +397,10 @@ int ctui_form_mouse(CTUI_FORM *f, const CTUI_WIDGET *self,
   if (!ctui_widget_contains(self, m->row, m->col)) {
     return CTUI_FORM_NONE;
   }
-  if (m->action == CTUI_MOUSE_SCROLL_UP || m->action == CTUI_MOUSE_SCROLL_DOWN) {
-    return step_focus(f, m->action == CTUI_MOUSE_SCROLL_UP ? -1 : 1);
+  if (m->action == CTUI_MOUSE_SCROLL_UP ||
+      m->action == CTUI_MOUSE_SCROLL_DOWN || m->action == CTUI_MOUSE_SCROLL) {
+    int by = ctui_scroll_lines(&f->scroll_acc, m, 1);
+    return by ? step_focus(f, by < 0 ? -1 : 1) : CTUI_FORM_NONE;
   }
   if (m->action != CTUI_MOUSE_PRESS || m->button != 0) {
     return CTUI_FORM_NONE;
