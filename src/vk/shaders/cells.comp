@@ -90,13 +90,20 @@ uint area(uint off, uint iw, uint ih, uint dx, uint dy, uint pw, uint ph) {
   return (r / n) << 24 | (g / n) << 16 | (bl / n) << 8 | a / n;
 }
 
-// placement p's texel at pixel (x, y); alpha 0 outside it
+// placement p's texel at pixel (x, y); alpha 0 outside it or its clip
+// (a scroll layer's rect: its x y may be above or left of the surface,
+// drawn up with the layer)
 uint texel(uint p, uint x, uint y) {
-  uint b = p * 8u;
-  uint px0 = place[b], py0 = place[b + 1u], pw = place[b + 2u], ph = place[b + 3u];
-  if (x < px0 || y < py0 || x >= px0 + pw || y >= py0 + ph)
+  uint b = p * 12u;
+  int px0 = int(place[b]), py0 = int(place[b + 1u]);
+  uint pw = place[b + 2u], ph = place[b + 3u];
+  if (x < place[b + 8u] || y < place[b + 9u] || x >= place[b + 10u] ||
+      y >= place[b + 11u])
     return 0u;
-  return area(place[b + 4u], place[b + 5u], place[b + 6u], x - px0, y - py0,
+  int ix = int(x) - px0, iy = int(y) - py0;
+  if (ix < 0 || iy < 0 || uint(ix) >= pw || uint(iy) >= ph)
+    return 0u;
+  return area(place[b + 4u], place[b + 5u], place[b + 6u], uint(ix), uint(iy),
                 pw, ph);
 }
 
@@ -313,8 +320,8 @@ void main() {
     rgb = blend(0u, rgb, al);
   }
   uint p = 0u;
-  for (; p < nplace && int(place[p * 8u + 7u]) < 0; p++)
-    if (int(place[p * 8u + 7u]) >= UNDER_BG || bg_default) {
+  for (; p < nplace && int(place[p * 12u + 7u]) < 0; p++)
+    if (int(place[p * 12u + 7u]) >= UNDER_BG || bg_default) {
       uint t = texel(p, x, y);
       rgb = over(rgb, t);
       al = over_a(al, t & 0xffu);

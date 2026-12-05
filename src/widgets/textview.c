@@ -43,6 +43,7 @@ void ctui_textview_free(CTUI_TEXTVIEW *tv) {
   tv->line_count = 0;
   tv->top = tv->top_row = tv->hscroll = 0;
   tv->bar_width = 0;
+  ctui_glide_reset(&tv->glide);
 }
 
 /* line i's bytes, without its '\n' (and a '\r' before it) */
@@ -301,6 +302,36 @@ int ctui_textview_mouse(CTUI_TEXTVIEW *tv, const CTUI_WIDGET *self,
   return by ? scroll(tv, by) : 0;
 }
 
+/* tv's rows from its top (and top_row) down self, then one more into
+ * spill (NULL: none) */
+static void draw_rows(const CTUI_TEXTVIEW *tv, CTUI_WIDGET *self,
+                      CTUI_WIDGET *spill, CTUI_COMPOSITOR *comp, int w,
+                      const CTUI_STYLE *st) {
+  int r = 0, h = self->h + (spill != NULL);
+  for (int i = tv->top; i < tv->line_count && r < h; i++) {
+    const char *s, *e;
+    line_span(tv, i, &s, &e);
+    if (!tv->wrap) {
+      CTUI_WIDGET *on = r < self->h ? self : spill;
+      row(on, comp, r < self->h ? r : 0, s, e, tv->hscroll, w, st);
+      r++;
+      continue;
+    }
+    int skip = i == tv->top ? tv->top_row : 0;
+    do {
+      const char *end, *next = wrap_row(s, e, w, &end);
+      if (skip) {
+        skip--;
+      } else {
+        CTUI_WIDGET *on = r < self->h ? self : spill;
+        row(on, comp, r < self->h ? r : 0, s, end, 0, w, st);
+        r++;
+      }
+      s = next;
+    } while (s < e && r < h);
+  }
+}
+
 void ctui_textview_render(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp) {
   CTUI_TEXTVIEW *tv = self->widget_data;
   const CTUI_STYLE *st = ctui_style_of(tv->style);
@@ -323,28 +354,37 @@ void ctui_textview_render(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp) {
   } else {
     tv->top_row = 0;
   }
-  int r = 0;
-  for (int i = tv->top; i < tv->line_count && r < self->h; i++) {
-    const char *s, *e;
-    line_span(tv, i, &s, &e);
-    if (!tv->wrap) {
-      row(self, comp, r++, s, e, tv->hscroll, w, st);
-      continue;
+  int total = 0, first = 0; /* wrapped: a walk over the text per width */
+  if (tv->bar_shown || comp->layers) {
+    bar_rows(tv, &total, &first);
+  }
+  /* where the screen draws layers: from the eased row, on a layer while
+   * it moves, the row coming in its spill -- the view walked there from
+   * the real one on a copy */
+  int vfirst = first, dy = 0, slot = -1;
+  CTUI_WIDGET spill;
+  if (!comp->layers || w != tv->glide_width) {
+    ctui_glide_reset(&tv->glide);
+    tv->glide_width = w;
+  }
+  CTUI_TEXTVIEW at = *tv;
+  if (comp->layers && self->h > 0) {
+    int cw = 0, ch = 0;
+    ctui_cell_px(&cw, &ch);
+    ctui_glide_follow(&tv->glide, first, ch, self->h, &vfirst, &dy);
+    if (vfirst != first || dy) {
+      slot = ctui_widget_layer(self, comp, 0, self->h, w, &spill);
     }
-    int skip = i == tv->top ? tv->top_row : 0;
-    do {
-      const char *end, *next = wrap_row(s, e, w, &end);
-      if (skip) {
-        skip--;
-      } else {
-        row(self, comp, r++, s, end, 0, w, st);
-      }
-      s = next;
-    } while (s < e && r < self->h);
+    if (slot >= 0) {
+      at.page = self->h + 1; /* down() may reach the spill's row */
+      scroll(&at, vfirst - first);
+    }
+  }
+  draw_rows(&at, self, slot >= 0 ? &spill : NULL, comp, w, st);
+  if (slot >= 0) {
+    ctui_compositor_layer_offset(comp, slot, 0, dy);
   }
   if (tv->bar_shown) {
-    int total, first;
-    bar_rows(tv, &total, &first);
     ctui_scrollbar_render(self, comp, st, 0, w, self->h, total, self->h, first);
   }
 }

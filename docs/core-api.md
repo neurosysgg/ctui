@@ -262,7 +262,10 @@ this directly except at the two ends of its lifecycle and
   (`src/vk/`) draws the rect's content shifted, the spill coming in; a
   terminal writes the rect's cells as they are. The spills are cells
   after the grid: `ctui_screen_ncells(s)` in all, slot i's from
-  `cells + rows * cols + i * CTUI_SPILL(rows, cols)`.
+  `cells + rows * cols + i * CTUI_SPILL(rows, cols)`. Whether the sink
+  draws them: `ctui_screen_layers_drawn(s)` (`CTUI_SCREEN_SINK.layers`,
+  optional; vk's yes, the link's once its host offered them). Widgets
+  don't set the screen's layers: they ask the compositor (below).
 
 ## `compositor.h` — `CTUI_COMPOSITOR`
 
@@ -276,6 +279,13 @@ One allocation (`cells`) backing every widget's buffer — see
 - `ctui_compositor_blit(comp, screen)` — one `memcpy`-shaped copy onto
   `screen`'s frame; called once per render pass, after every widget
   has drawn.
+- Scroll layers for this frame, as the screen's (cleared with the
+  cells, handed on by blit, which drops the screen's it didn't get):
+  `ctui_compositor_layer(comp, row, col, rows, cols)` (the next free
+  slot, or -1: `comp->layers` is 0 when the screen draws none —
+  `ctui_app_render()` asks it each frame), `_layer_offset(comp, i, dx,
+  dy)`, `_layer_cell(comp, i, r, c)`. A widget uses
+  `ctui_widget_layer()`.
 - `ctui_compositor_resize(comp, rows, cols)` — reallocates in place;
   every widget's `buf` is dangling until rebound via
   `ctui_widget_init()` (`ctui_app_resize()` does this for you).
@@ -353,6 +363,12 @@ ever set; every other widget leaves both `NULL`.
   too. It goes to the hook `ctui_widget_drawn_hook(fn, arg)` set
   (absolute cells), or nowhere: one test per draw. `node/ui.h` is its user,
   finding an app's widgets wherever they're drawn from.
+- `ctui_widget_layer(self, comp, row, rows, cols, &spill)` — self's
+  rows `[row, row + rows)`, its first `cols` columns, as a scroll layer
+  this frame (the slot, or -1: draw whole rows as ever); `spill` becomes a
+  one-row widget over the row below them (`layer_spill` set: its pixel
+  placements carry `CTUI_GFX_PUT_SPILL`), drawn into the layer's spill
+  with the usual calls — the row coming in as the layer's drawn up.
 
 ## `event.h` — the event registry
 
@@ -431,6 +447,18 @@ addEventListener()-style: widgets register interest in one
   set at all four `CTUI_VALUE_CHANGED_EVENT` emit sites in
   `src/widgets/`, ready for a listener to opt into `BUBBLE`).
 
+## `glide.h` — a view gliding to its row
+
+`ctui_glide_follow(g, to, ch, far, &row, &dy)`: a list's drawn position
+easing after its logical first row `to` (rows `ch` pixels high) — the
+row to draw from and the pixels it's drawn up by; 1 while moving (and a
+frame asked for, `ctui_timer_frame()`); a jump past `far` rows lands at
+once; `ctui_glide_reset()` forgets it. `ctui_glide_follow_at()` takes the
+clock (tests), `ctui_glide_ease()` is the bare step. `CTUI_TABLE` and
+`CTUI_TEXTVIEW` use it on a layer (`ctui_widget_layer()`): the pattern for
+any list of one's own — keep the logical row, render from the eased one
+plus the row below into the spill, offset the layer by `dy`.
+
 ## `timer.h` — self-scheduling widgets
 
 A second, independent ticking mechanism alongside `CTUI_TICK_EVENT`,
@@ -449,6 +477,9 @@ single `tick_ms`.
   `ctui_input_loop()` wakes the loop at the next deadline
   (`ctui_timer_ms_until_due()`), so timers fire on time regardless of
   `tick_ms`.
+- `ctui_timer_frame(ms)` — one more frame in `ms`: the next tick from
+  then reports a change, so the run loop draws; no widget, nothing to
+  cancel (an animation asks again from its render while it moves).
 - `ctui_timer_cancel(timer)` — stops and frees one registration (an
   emptied synchronized group goes with it); safe from inside any
   timer handler, including its own.

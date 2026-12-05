@@ -49,8 +49,9 @@ typedef struct {
 #define TAB_WORDS 12u
 #define NO_WIPE 0xffffffffu
 /* a placement on the card: x y w h (pixels), the image's offset in the
- * arena (words), its w h (texels), z */
-#define PLACE_WORDS 8u
+ * arena (words), its w h (texels), z; the rect it's clipped to, x0 y0 x1
+ * y1 (a scroll layer's, which it moves with; else the surface) */
+#define PLACE_WORDS 12u
 
 /* an image (gfx.h's sink): its texels kept on the host too (what goes
  * up, and again when the arena is compacted), the virtual placement
@@ -1347,6 +1348,7 @@ static void take_layers(CTUI_VK *vk, const CTUI_SCREEN *s) {
       memcpy(have, w, sizeof w);
       mark_layer(vk, have);
       vk->dirty[vk->nrec - CTUI_LAYERS + i] = 1;
+      vk->places_up = 1; /* the placements in it move */
     }
   }
   vk->nlayer = n;
@@ -1376,6 +1378,12 @@ static void take_spills(CTUI_VK *vk, const CTUI_SCREEN *s) {
       mark_layer(vk, l);
     }
   }
+}
+
+/* the card draws them all */
+static int vk_layers(void *ctx) {
+  (void)ctx;
+  return 1;
 }
 
 static int vk_frame(void *ctx, const CTUI_SCREEN *s) {
@@ -1432,7 +1440,7 @@ static int vk_frame(void *ctx, const CTUI_SCREEN *s) {
 }
 
 const CTUI_SCREEN_SINK *ctui_vk_screen_sink(void) {
-  static const CTUI_SCREEN_SINK sink = {vk_frame};
+  static const CTUI_SCREEN_SINK sink = {vk_frame, vk_layers};
   return &sink;
 }
 
@@ -1547,10 +1555,44 @@ static void plc_rect(const CTUI_VK *vk, const PLC *p, long r[4]) {
   }
 }
 
-static void mark_plc(CTUI_VK *vk, const PLC *p) {
-  long r[4];
+/* p as it shows: its rect moved with the scroll layer its cell is in
+ * (the rect's rows, or -- CTUI_GFX_PUT_SPILL -- the spill's row below
+ * them), clip that layer's rect (x0 y0 x1 y1); else as it is, clip the
+ * surface */
+static void plc_shown(const CTUI_VK *vk, const PLC *p, long r[4],
+                      long clip[4]) {
   plc_rect(vk, p, r);
-  mark_rect(vk, r[0], r[1], r[2], r[3]);
+  clip[0] = clip[1] = 0;
+  clip[2] = vk->w;
+  clip[3] = vk->h;
+  for (unsigned i = 0; i < vk->nlayer; i++) {
+    const uint32_t *l = layer_at(vk, i);
+    long lr = l[0] & 0xffffu, lc = l[0] >> 16;
+    long rows = l[1] & 0xffffu, cols = l[1] >> 16;
+    int spill = (p->pid & CTUI_GFX_PUT_SPILL) != 0;
+    if (!rows || p->col < lc || p->col >= lc + cols ||
+        (spill ? p->row != lr + rows : p->row < lr || p->row >= lr + rows)) {
+      continue;
+    }
+    r[0] -= (long)(l[2] & 0xffffu);
+    r[1] -= (long)(l[2] >> 16);
+    clip[0] = (long)vk->px0 + lc * vk->gw;
+    clip[1] = (long)vk->py0 + lr * vk->gh;
+    clip[2] = clip[0] + cols * vk->gw;
+    clip[3] = clip[1] + rows * vk->gh;
+    return;
+  }
+}
+
+static void mark_plc(CTUI_VK *vk, const PLC *p) {
+  long r[4], c[4];
+  plc_shown(vk, p, r, c);
+  long x0 = r[0] > c[0] ? r[0] : c[0], y0 = r[1] > c[1] ? r[1] : c[1];
+  long x1 = r[0] + r[2] < c[2] ? r[0] + r[2] : c[2];
+  long y1 = r[1] + r[3] < c[3] ? r[1] + r[3] : c[3];
+  if (x1 > x0 && y1 > y0) {
+    mark_rect(vk, x0, y0, x1 - x0, y1 - y0);
+  }
 }
 
 /* everywhere image id shows: its placements, the placeholder cells */
@@ -1790,10 +1832,11 @@ static unsigned record(CTUI_VK *vk, VkCommandBuffer cmd, int img, int fresh) {
         continue;
       }
       uint32_t *p = st + off;
-      long r[4];
-      plc_rect(vk, pl, r);
+      long r[4], c[4];
+      plc_shown(vk, pl, r, c);
       for (int q = 0; q < 4; q++) {
         p[q] = (uint32_t)r[q];
+        p[8 + q] = (uint32_t)(c[q] < 0 ? 0 : c[q]);
       }
       p[4] = im->off;
       p[5] = (uint32_t)im->w;

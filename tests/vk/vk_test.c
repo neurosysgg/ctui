@@ -1999,6 +1999,68 @@ static void test_layers(CTUI_VK *vk, CTUI_APP *app, CTUI_SCREEN *screen) {
   paint(vk);
 }
 
+/* pixel placements in a scroll layer (the look's selection bars): drawn
+ * up with it, clipped to its rect; one anchored on the row below it (the
+ * spill's) comes in at its bottom */
+static int greenish(uint32_t px) {
+  return (px >> 8 & 0xffu) > 0xa0 && (px & 0xffu) < 0x40;
+}
+
+static void test_layer_places(CTUI_VK *vk, CTUI_APP *app, CTUI_SCREEN *screen) {
+  ctui_app_render(app, screen);
+  ctui_screen_flush(screen);
+  static uint8_t green[2 * 2 * 4];
+  for (int i = 0; i < 16; i += 4) {
+    green[i] = 0, green[i + 1] = 220, green[i + 2] = 0, green[i + 3] = 255;
+  }
+  ctui_gfx_set_sink(ctui_vk_gfx_sink(), vk);
+  ctui_gfx_set_mode(CTUI_GFX_KITTY);
+  /* 1-based: at cells (2, 4) inside, (1, 8) the layer's top row; image
+   * 23 put on the row below it twice: (4, 12) as the spill's, (4, 16) as
+   * that row's own */
+  ctui_gfx_kitty_display(3, 5, 2, 1, green, 2, 2, 21, -1);
+  ctui_gfx_kitty_display(2, 9, 2, 1, green, 2, 2, 22, -1);
+  ctui_gfx_kitty_display(9, 31, 2, 1, green, 2, 2, 23, -1);
+  ctui_gfx_kitty_put(23, 1 | CTUI_GFX_PUT_SPILL, 5, 13, 2, 1, -1);
+  ctui_gfx_kitty_put(23, 2, 5, 17, 2, 1, -1);
+  ctui_screen_layer(screen, 0, 1, 2, 3, 18);
+  ctui_screen_flush(screen);
+  paint(vk);
+  unsigned x4 = 4 * GW + 3, x8 = 8 * GW + 3, x12 = 12 * GW + 3,
+           x16 = 16 * GW + 3;
+  CTUI_TEST_ASSERT(greenish(g_px[(2 * GH + 1) * W + x4]) &&
+                       !greenish(g_px[(4 * GH + 1) * W + x12]) &&
+                       greenish(g_px[(4 * GH + 1) * W + x16]),
+                   "no offset: the placements where their cells are, the "
+                   "spill's out of sight, the row below's own there");
+  ctui_screen_layer_offset(screen, 0, 0, 7);
+  ctui_screen_flush(screen);
+  paint(vk);
+  CTUI_TEST_ASSERT(greenish(g_px[(2 * GH - 6) * W + x4]) &&
+                       !greenish(g_px[(3 * GH - 3) * W + x4]),
+                   "7 up: the one inside drawn 7 pixels higher (%08x %08x)",
+                   g_px[(2 * GH - 6) * W + x4], g_px[(3 * GH - 3) * W + x4]);
+  CTUI_TEST_ASSERT(!greenish(g_px[(GH - 3) * W + x8]) &&
+                       greenish(g_px[(GH + 1) * W + x8]),
+                   "the top row's: clipped at the rect's top (%08x)",
+                   g_px[(GH - 3) * W + x8]);
+  CTUI_TEST_ASSERT(greenish(g_px[(4 * GH - 3) * W + x12]) &&
+                       !greenish(g_px[(4 * GH + 1) * W + x12]),
+                   "the spill row's: in the rect's bottom 7 pixels, not "
+                   "below it (%08x %08x)",
+                   g_px[(4 * GH - 3) * W + x12], g_px[(4 * GH + 1) * W + x12]);
+  CTUI_TEST_ASSERT(greenish(g_px[(4 * GH + 1) * W + x16]) &&
+                       !greenish(g_px[(4 * GH - 3) * W + x16]),
+                   "the row below's own: where it was, the layer's not its");
+  ctui_gfx_kitty_delete(21);
+  ctui_gfx_kitty_delete(22);
+  ctui_gfx_kitty_delete(23);
+  ctui_screen_layer(screen, 0, 0, 0, 0, 0);
+  ctui_screen_flush(screen);
+  paint(vk);
+  ctui_gfx_set_sink(NULL, NULL);
+}
+
 static void test_vk(void) {
   CTUI_VK *vk = ctui_vk_new(g_phys, g_dev);
   int rows = 0, cols = 0;
@@ -2114,6 +2176,7 @@ static void test_vk(void) {
   test_placed(vk, &app, screen);
   test_wipe(vk, &app, screen);
   test_layers(vk, &app, screen);
+  test_layer_places(vk, &app, screen);
   test_glyphs();
   test_color();
   test_faces();

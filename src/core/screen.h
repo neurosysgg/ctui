@@ -18,6 +18,8 @@ typedef struct CTUI_SCREEN CTUI_SCREEN;
  * without ctui_init(), a gfx widget draws its text fallback. */
 typedef struct {
   int (*frame)(void *ctx, const CTUI_SCREEN *s);
+  /* optional (NULL: no): 1 while the sink draws scroll layers (below) */
+  int (*layers)(void *ctx);
 } CTUI_SCREEN_SINK;
 
 /* A scroll layer (ctui-wm's notes/mouse.md, s3): a rect of the screen
@@ -87,6 +89,9 @@ int ctui_screen_layer(CTUI_SCREEN *s, int i, int row, int col, int rows,
  * cell's size, ctui_cell_px(), held at its last pixel past it: a whole
  * row is the content scrolled, not the offset) */
 void ctui_screen_layer_offset(CTUI_SCREEN *s, int i, int dx, int dy);
+/* 1 when s's frames go to a sink that draws scroll layers (their offsets
+ * and spills); a terminal doesn't: a widget then needn't animate */
+int ctui_screen_layers_drawn(const CTUI_SCREEN *s);
 /* layer i's cell (r, c) of its content, r <= rows and c <= cols: in the
  * rect the screen's, on its last row or column the spill's. NULL out of
  * range or for a dropped layer */

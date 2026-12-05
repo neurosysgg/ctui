@@ -108,6 +108,7 @@ void ctui_drawn_put(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp, int row, int col,
 typedef struct {
   unsigned int id; /* the image's */
   int row, col, cols, rows, z;
+  int spill; /* drawn into a layer's spill (CTUI_GFX_PUT_SPILL) */
 } CTUI_DRAWN_PUT;
 
 typedef struct {

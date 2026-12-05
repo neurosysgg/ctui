@@ -67,6 +67,11 @@ typedef struct {
   /* under the pointer: 1 + a row, 1 + a header's column (0: none) */
   int hover, hover_head;
   int scroll_acc; /* a fine scroll's rest, short of a row */
+  /* the view drawn gliding to scroll where the screen draws layers
+   * (core/glide.h): whatever moves scroll by a page or less glides;
+   * glide_count the rows it was drawn with (new rows: no glide) */
+  CTUI_GLIDE glide;
+  int glide_count;
 } CTUI_TABLE;
 
 /* what a key or a click did */
@@ -101,7 +106,8 @@ int ctui_table_width(const CTUI_TABLE *t, int w, int h);
 /* column i's left edge and width in a table whose columns take w (above),
  * as the render lays them out: for an app drawing over a cell (a control
  * of its own where the cell's text is). Row r is at line r - scroll (+ 1
- * with a header). */
+ * with a header) -- once the view's settled: while it glides the rows are
+ * drawn on a layer from the eased position. */
 void ctui_table_column_span(const CTUI_TABLE *t, int w, int i, int *x,
                             int *width);
 

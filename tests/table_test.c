@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L /* nanosleep() */
 /* CTUI_TABLE (widgets/table.h): columns (fixed, shared, right-aligned),
  * the header's sort mark, the cursor and scrolling, marks, mouse, and the
  * value-changed events it emits. */
@@ -8,6 +9,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 static const char *names[] = {"alpha", "beta",  "gamma", "delta",
                               "eps",   "zeta",  "eta",   "theta",
@@ -114,6 +116,82 @@ static void click(CTUI_APP *app, CTUI_SCREEN *screen, int row, int col,
   if (ctui_handle_event(&ev)) {
     ctui_app_render(app, screen);
   }
+}
+
+/* a screen that draws layers (the host's, the link's) */
+static int sink_frame(void *ctx, const CTUI_SCREEN *s) {
+  (void)ctx;
+  (void)s;
+  return 1;
+}
+static int sink_layers(void *ctx) { return *(int *)ctx; }
+
+/* the view glides where the screen draws layers (notes/mouse.md s5): a
+ * layer under the header while it moves, the row coming in its spill,
+ * settled to no layer at all; over a terminal as ever */
+static void test_glide(void) {
+  int rows = 10, cols = 30, draws = 1;
+  span_row = -1;
+  CTUI_SCREEN *screen = ctui_screen_create(rows, cols);
+  static const CTUI_SCREEN_SINK sink = {sink_frame, sink_layers};
+  ctui_screen_set_sink(screen, &sink, &draws);
+  ctui_cell_px_set(8, 16);
+  CTUI_TABLE_COLUMN columns[] = {{.title = "Name"}};
+  CTUI_TABLE t = {.columns = columns,
+                  .column_count = 1,
+                  .count = N,
+                  .header = 1,
+                  .sort_col = -1,
+                  .cell = cell};
+  CTUI_WIDGET w = ctui_widget_make(0, 0, 20, 6, &t, ctui_table_render, NULL);
+  CTUI_WIDGET *widgets[] = {&w};
+  CTUI_APP app;
+  ctui_app_init(&app, widgets, 1, rows, cols);
+  ctui_app_render(&app, screen);
+  CTUI_TEST_ASSERT(screen->layer[0].rows == 0, "at rest: no layer");
+  /* the cursor past the view's bottom: the view a row on */
+  ctui_table_select(&t, 5);
+  ctui_app_render(&app, screen);
+  CTUI_TEST_ASSERT(t.scroll == 1 && screen->layer[0].rows == 5 &&
+                       screen->layer[0].row == 1 && screen->layer[0].dy == 0 &&
+                       screen->cells[1 * cols].ch == (uint32_t)names[0][0] &&
+                       ctui_screen_layer_cell(screen, 0, 5, 0)->ch ==
+                           (uint32_t)names[5][0],
+                   "a row on: scroll there at once, drawn from the old row "
+                   "on a layer under the header, the next row in its spill");
+  struct timespec ts = {0, 12000000};
+  nanosleep(&ts, NULL);
+  ctui_app_render(&app, screen);
+  CTUI_TEST_ASSERT(screen->layer[0].rows == 5 && screen->layer[0].dy > 0 &&
+                       screen->layer[0].dy < 16,
+                   "12 ms on: drawn up by some pixels (%d)",
+                   screen->layer[0].dy);
+  for (int i = 0; i < 30 && screen->layer[0].rows; i++) {
+    nanosleep(&ts, NULL);
+    ctui_app_render(&app, screen);
+  }
+  CTUI_TEST_ASSERT(screen->layer[0].rows == 0 &&
+                       screen->cells[1 * cols].ch == (uint32_t)names[1][0],
+                   "settled: no layer, the rows where scroll says");
+  ctui_table_select(&t, N - 1); /* scroll 1 -> 6: a page, glides */
+  for (int i = 0; i < 30 && (i == 0 || screen->layer[0].rows); i++) {
+    nanosleep(&ts, NULL);
+    ctui_app_render(&app, screen);
+  }
+  ctui_table_select(&t, 0); /* 6 -> 0: more than a page */
+  ctui_app_render(&app, screen);
+  CTUI_TEST_ASSERT(t.scroll == 0 && screen->layer[0].rows == 0 &&
+                       screen->cells[1 * cols].ch == (uint32_t)names[0][0],
+                   "a jump past a page: lands at once");
+  draws = 0;
+  ctui_table_select(&t, 5);
+  ctui_app_render(&app, screen);
+  CTUI_TEST_ASSERT(screen->layer[0].rows == 0 &&
+                       screen->cells[1 * cols].ch == (uint32_t)names[1][0],
+                   "a terminal: no layer, the rows at once");
+  ctui_cell_px_set(0, 0);
+  ctui_app_free(&app);
+  ctui_screen_free(screen);
 }
 
 int main(void) {
@@ -450,5 +528,6 @@ int main(void) {
 
   ctui_app_free(&app);
   ctui_screen_free(screen);
+  test_glide();
   return ctui_test_summary();
 }

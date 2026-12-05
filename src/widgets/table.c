@@ -225,6 +225,65 @@ static void draw_cell(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp, int row,
   ctui_widget_puts_cut_cell(self, comp, row, at, s, w, pen);
 }
 
+/* row r of t at line `row` of self (a layer's spill widget too), its
+ * columns cols wide */
+static void draw_row(CTUI_TABLE *t, const CTUI_STYLE *st, CTUI_WIDGET *self,
+                     CTUI_COMPOSITOR *comp, int r, int row, int cols) {
+  char scratch[256];
+  int sel = r == t->selected, marked = t->marks && t->marks[r];
+  int span = t->row_span && t->row_span(t->ctx, r);
+  /* the row's own colour (row_fg) is a basic one */
+  unsigned char own = t->row_fg ? t->row_fg(t->ctx, r) : 0;
+  CTUI_STYLE_SLOT fg = marked ? CTUI_STYLE_MARK
+                       : own  ? CTUI_STYLE_NONE
+                       : span ? CTUI_STYLE_TITLE
+                              : CTUI_STYLE_FG;
+  CTUI_STYLE_SLOT bg = CTUI_STYLE_BG;
+  /* a marked row filled when the style has a mark_bg */
+  int fill = marked && (st->mark_bg != CTUI_COLOR_DEFAULT ||
+                        (st->rgb[CTUI_STYLE_MARK_BG] & CTUI_STYLE_RGB));
+  if (fill) {
+    bg = CTUI_STYLE_MARK_BG;
+  }
+  CTUI_CONTROL cursor = {.kind = CTUI_CONTROL_SELECTION};
+  CTUI_CONTROL under = {.kind = CTUI_CONTROL_HOVER};
+  if (sel &&
+      ctui_style_control(st, self, comp, row, 0, cols, &cursor, st->bg)) {
+    sel = fill = 0; /* the row's own colours over the hook's bar */
+    bg = CTUI_STYLE_BG;
+  } else if (sel) {
+    fg = marked && !fill ? CTUI_STYLE_MARK : CTUI_STYLE_SEL_FG;
+    bg = CTUI_STYLE_SEL_BG;
+  } else if (r + 1 == t->hover && !fill) {
+    /* under the pointer: the hook's faint bar, the text as it is */
+    ctui_style_control(st, self, comp, row, 0, cols, &under, st->bg);
+  }
+  CTUI_CELL pen = ctui_style_cell(st, fg, bg, own, 0);
+  if (sel || fill) {
+    for (int c = 0; c < cols; c++) {
+      ctui_widget_putc_cell(self, comp, row, c, ' ', &pen);
+    }
+  }
+  if (span) {
+    scratch[0] = '\0';
+    draw_cell(self, comp, row, 0, cols,
+              t->cell(t->ctx, r, 0, scratch, sizeof scratch), 0, &pen);
+    return;
+  }
+  for (int c = 0; c < t->column_count; c++) {
+    int x, w;
+    ctui_table_column_span(t, cols, c, &x, &w);
+    scratch[0] = '\0';
+    const char *s = t->cell(t->ctx, r, c, scratch, sizeof scratch);
+    int took = t->cell_icon && w > 0
+                   ? t->cell_icon(t->ctx, r, c, self, comp, row, x, w, &pen)
+                   : 0;
+    took = took < 0 ? 0 : took > w ? w : took;
+    draw_cell(self, comp, row, x + took, w - took, s, t->columns[c].align_right,
+              &pen);
+  }
+}
+
 void ctui_table_render(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp) {
   CTUI_TABLE *t = self->widget_data;
   const CTUI_STYLE *st = ctui_style_of(t->style);
@@ -268,60 +327,36 @@ void ctui_table_render(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp) {
     }
     row = 1;
   }
-  char scratch[256];
-  for (int r = t->scroll; r < t->count && row < self->h; r++, row++) {
-    int sel = r == t->selected, marked = t->marks && t->marks[r];
-    int span = t->row_span && t->row_span(t->ctx, r);
-    /* the row's own colour (row_fg) is a basic one */
-    unsigned char own = t->row_fg ? t->row_fg(t->ctx, r) : 0;
-    CTUI_STYLE_SLOT fg = marked ? CTUI_STYLE_MARK
-                         : own  ? CTUI_STYLE_NONE
-                         : span ? CTUI_STYLE_TITLE
-                                : CTUI_STYLE_FG;
-    CTUI_STYLE_SLOT bg = CTUI_STYLE_BG;
-    /* a marked row filled when the style has a mark_bg */
-    int fill = marked && (st->mark_bg != CTUI_COLOR_DEFAULT ||
-                          (st->rgb[CTUI_STYLE_MARK_BG] & CTUI_STYLE_RGB));
-    if (fill) {
-      bg = CTUI_STYLE_MARK_BG;
+  /* where the screen draws layers the body's drawn from its eased
+   * position: a layer under the header while it moves, the row coming in
+   * its spill */
+  int body = self->h - row, first = t->scroll, dy = 0, slot = -1;
+  CTUI_WIDGET spill;
+  if (!comp->layers || body <= 0 || t->count != t->glide_count) {
+    ctui_glide_reset(&t->glide);
+    t->glide_count = t->count;
+  }
+  if (comp->layers && body > 0) {
+    int cw = 0, ch = 0;
+    ctui_cell_px(&cw, &ch);
+    ctui_glide_follow(&t->glide, t->scroll, ch, body, &first, &dy);
+    if (first != t->scroll || dy) {
+      slot = ctui_widget_layer(self, comp, row, body, cols, &spill);
     }
-    CTUI_CONTROL cursor = {.kind = CTUI_CONTROL_SELECTION};
-    CTUI_CONTROL under = {.kind = CTUI_CONTROL_HOVER};
-    if (sel &&
-        ctui_style_control(st, self, comp, row, 0, cols, &cursor, st->bg)) {
-      sel = fill = 0; /* the row's own colours over the hook's bar */
-      bg = CTUI_STYLE_BG;
-    } else if (sel) {
-      fg = marked && !fill ? CTUI_STYLE_MARK : CTUI_STYLE_SEL_FG;
-      bg = CTUI_STYLE_SEL_BG;
-    } else if (r + 1 == t->hover && !fill) {
-      /* under the pointer: the hook's faint bar, the text as it is */
-      ctui_style_control(st, self, comp, row, 0, cols, &under, st->bg);
+    if (slot < 0) {
+      first = t->scroll;
+      dy = 0;
     }
-    CTUI_CELL pen = ctui_style_cell(st, fg, bg, own, 0);
-    if (sel || fill) {
-      for (int c = 0; c < cols; c++) {
-        ctui_widget_putc_cell(self, comp, row, c, ' ', &pen);
-      }
+  }
+  for (int r = first < 0 ? 0 : first, line = row + (r - first);
+       r < t->count && line < self->h; r++, line++) {
+    draw_row(t, st, self, comp, r, line, cols);
+  }
+  if (slot >= 0) {
+    if (first + body >= 0 && first + body < t->count) {
+      draw_row(t, st, &spill, comp, first + body, 0, cols);
     }
-    if (span) {
-      scratch[0] = '\0';
-      draw_cell(self, comp, row, 0, cols,
-                t->cell(t->ctx, r, 0, scratch, sizeof scratch), 0, &pen);
-      continue;
-    }
-    for (int c = 0; c < t->column_count; c++) {
-      int x, w;
-      ctui_table_column_span(t, cols, c, &x, &w);
-      scratch[0] = '\0';
-      const char *s = t->cell(t->ctx, r, c, scratch, sizeof scratch);
-      int took = t->cell_icon && w > 0
-                     ? t->cell_icon(t->ctx, r, c, self, comp, row, x, w, &pen)
-                     : 0;
-      took = took < 0 ? 0 : took > w ? w : took;
-      draw_cell(self, comp, row, x + took, w - took, s,
-                t->columns[c].align_right, &pen);
-    }
+    ctui_compositor_layer_offset(comp, slot, 0, dy);
   }
   if (cols < self->w) {
     ctui_scrollbar_render(self, comp, st, t->header ? 1 : 0, cols, t->page,

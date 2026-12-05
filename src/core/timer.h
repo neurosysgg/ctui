@@ -36,6 +36,12 @@ CTUI_TIMER *ctui_timer_register_synchronized(
  * that moment on and freed once the current ctui_timer_tick() returns. */
 void ctui_timer_cancel(CTUI_TIMER *timer);
 
+/* asks for a frame in ms: the next ctui_timer_tick() from then reports a
+ * change, so the run loop draws once more -- an animation driven from a
+ * render (a widget easing its view asks again while it moves). Requests
+ * fold into the earliest; no widget, nothing to cancel */
+void ctui_timer_frame(int ms);
+
 /* milliseconds until the earliest pending timer/group deadline (0 if one
  * is already overdue), or -1 if nothing is registered. Lets
  * ctui_input_loop() sleep in select() exactly until the next timer is

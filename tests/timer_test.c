@@ -84,6 +84,64 @@ static void test_cancel(int rows, int cols) {
   ctui_app_free(&app);
 }
 
+/* ctui_timer_frame(): one more frame, asked for from a render */
+static void test_frame(void) {
+  ctui_timer_reset();
+  CTUI_TEST_ASSERT(ctui_timer_ms_until_due() == -1 && !ctui_timer_tick(),
+                   "nothing asked: no deadline, no change");
+  ctui_timer_frame(50);
+  ctui_timer_frame(5); /* the earlier wins */
+  long due = ctui_timer_ms_until_due();
+  CTUI_TEST_ASSERT(due >= 0 && due <= 5, "a frame in 5 ms: due in %ld", due);
+  struct timespec ts = {0, 8000000};
+  nanosleep(&ts, NULL);
+  CTUI_TEST_ASSERT(ctui_timer_tick() == 1 && ctui_timer_tick() == 0 &&
+                       ctui_timer_ms_until_due() == -1,
+                   "past it: one tick reports a change, then it's gone");
+}
+
+/* the ease a list's view glides by (core/glide.h), on a fixed clock */
+static void test_glide(void) {
+  CTUI_GLIDE g = {0};
+  uint64_t t = 1000000000ull, ms = 1000000ull;
+  int row, dy;
+  CTUI_TEST_ASSERT(!ctui_glide_follow_at(&g, 10, 20, 5, t, &row, &dy) &&
+                       row == 10 && dy == 0,
+                   "the first frame lands where the view is");
+  int moving = ctui_glide_follow_at(&g, 13, 20, 5, t + 7 * ms, &row, &dy);
+  CTUI_TEST_ASSERT(moving && row == 10 && dy == 0,
+                   "3 rows on: it starts from where it was this frame");
+  ctui_glide_follow_at(&g, 13, 20, 5, t + 32 * ms, &row, &dy);
+  CTUI_TEST_ASSERT(row == 11 && dy == 18 && g.moving,
+                   "25 ms (one time constant) on: 63 %% of 60 px, row 11 "
+                   "drawn 18 px up (%d, %d)",
+                   row, dy);
+  int steps = 0;
+  for (uint64_t now = t + 39 * ms;
+       ctui_glide_follow_at(&g, 13, 20, 5, now, &row, &dy); now += 7 * ms) {
+    steps++;
+  }
+  CTUI_TEST_ASSERT(row == 13 && dy == 0 && steps < 20,
+                   "then there, settled (%d steps)", steps);
+  ctui_glide_follow_at(&g, 12, 20, 5, t + 400 * ms, &row, &dy);
+  ctui_glide_follow_at(&g, 12, 20, 5, t + 407 * ms, &row, &dy);
+  CTUI_TEST_ASSERT(row == 12 && dy > 0 && dy < 20,
+                   "back up a row: drawn from the row above, the pixels up "
+                   "(%d, %d)",
+                   row, dy);
+  CTUI_TEST_ASSERT(
+      !ctui_glide_follow_at(&g, 100, 20, 5, t + 414 * ms, &row, &dy) &&
+          row == 100 && dy == 0,
+      "past `far` rows: lands at once");
+  CTUI_TEST_ASSERT(!ctui_glide_follow_at(&g, 7, 0, 5, t, &row, &dy) &&
+                       row == 7 && dy == 0,
+                   "no pixel size: the row itself");
+  ctui_glide_reset(&g);
+  CTUI_TEST_ASSERT(!ctui_glide_follow_at(&g, 3, 20, 5, t, &row, &dy) &&
+                       row == 3,
+                   "reset: lands again");
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
 
@@ -129,6 +187,8 @@ int main(void) {
 
   ctui_app_free(&app);
   test_cancel(rows, cols);
+  test_frame();
+  test_glide();
   ctui_screen_free(screen);
   return ctui_test_summary();
 }

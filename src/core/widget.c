@@ -31,7 +31,8 @@ ctui_widget_make(int x, int y, int w, int h, void *widget_data,
                        .gfx_render_mode = 0,
                        .gfx_render = NULL,
                        .parent = NULL,
-                       .is_active_child = NULL};
+                       .is_active_child = NULL,
+                       .layer_spill = 0};
 }
 
 void ctui_widget_tick_advance(CTUI_WIDGET *widget) { ++widget->ticks; }
@@ -70,6 +71,15 @@ int ctui_widget_contains(const CTUI_WIDGET *widget, int row, int col) {
          col < widget->x + widget->w;
 }
 
+/* the rows a widget may reach on comp: a layer's spill row
+ * (ctui_widget_layer()) is one past the grid when the layer ends at its
+ * bottom */
+static inline int comp_rows(const CTUI_WIDGET *widget,
+                            const CTUI_COMPOSITOR *comp) {
+  return comp->rows +
+         (widget->buf >= comp->cells + (size_t)comp->rows * (size_t)comp->cols);
+}
+
 /* shared bounds-checking/resolution for every putc variant below -- widget
  * not bound, out of widget bounds, or out of compositor bounds all log +
  * return NULL rather than write anywhere */
@@ -91,7 +101,7 @@ static CTUI_CELL *widget_cell_at(CTUI_WIDGET *widget, CTUI_COMPOSITOR *comp,
   }
   int abs_row = widget->y + row;
   int abs_col = widget->x + col;
-  if (abs_row < 0 || abs_row >= comp->rows || abs_col < 0 ||
+  if (abs_row < 0 || abs_row >= comp_rows(widget, comp) || abs_col < 0 ||
       abs_col >= comp->cols) {
     ctui_logf(E_WRN,
               "[CTUI:WIDGET] - putc out of compositor bounds @ tick %d "
@@ -164,7 +174,7 @@ static inline int widget_put(CTUI_WIDGET *widget, CTUI_COMPOSITOR *comp,
   int abs_col = widget->x + col;
   if (widget->buf != NULL && (unsigned)row < (unsigned)widget->h &&
       (unsigned)col < (unsigned)widget->w &&
-      (unsigned)abs_row < (unsigned)comp->rows &&
+      (unsigned)abs_row < (unsigned)comp_rows(widget, comp) &&
       (unsigned)abs_col < (unsigned)comp->cols &&
       !(ctui_g_log_verbosity & E_DBG) &&
       (known_narrow(ch) || ctui_cell_width(ch) == 1)) {
@@ -218,7 +228,8 @@ static int widget_put_str(CTUI_WIDGET *widget, CTUI_COMPOSITOR *comp, int row,
       run = comp->cols - abs_col;
     }
     if (run > 0 && widget->buf != NULL && row >= 0 && row < widget->h &&
-        col >= 0 && abs_row >= 0 && abs_row < comp->rows && abs_col >= 0) {
+        col >= 0 && abs_row >= 0 && abs_row < comp_rows(widget, comp) &&
+        abs_col >= 0) {
       /* addressed as widget_cell_at() does: from the widget's slice */
       CTUI_CELL *cell =
           widget->buf + (size_t)row * (size_t)comp->cols + (size_t)col;
@@ -495,4 +506,22 @@ void ctui_widget_drawn(const CTUI_WIDGET *self, const char *kind, void *obj,
   if (drawn_hook) {
     drawn_hook(kind, obj, self->x + col, self->y + row, w, h, drawn_arg);
   }
+}
+
+int ctui_widget_layer(const CTUI_WIDGET *self, CTUI_COMPOSITOR *comp, int row,
+                      int rows, int cols, CTUI_WIDGET *spill) {
+  if (row < 0 || rows <= 0 || cols <= 0 || row + rows > self->h ||
+      cols > self->w) {
+    return -1;
+  }
+  int i = ctui_compositor_layer(comp, self->y + row, self->x, rows, cols);
+  if (i >= 0 && spill) {
+    *spill = *self;
+    spill->y = self->y + row + rows;
+    spill->h = 1;
+    spill->w = cols;
+    spill->buf = ctui_compositor_layer_cell(comp, i, rows, 0);
+    spill->layer_spill = 1;
+  }
+  return i;
 }

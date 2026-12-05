@@ -223,7 +223,11 @@ static int sink_frame(void *ctx, const CTUI_SCREEN *s) {
   return 0;
 }
 
-static const CTUI_SCREEN_SINK k_screen = {.frame = sink_frame};
+/* the host draws layers once it said so */
+static int sink_layers(void *ctx) { return ((CTUI_LINK *)ctx)->layer_can; }
+
+static const CTUI_SCREEN_SINK k_screen = {.frame = sink_frame,
+                                          .layers = sink_layers};
 
 /* --- images --- */
 

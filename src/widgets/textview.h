@@ -33,6 +33,11 @@ typedef struct {
    * rows above line bar_top (kept up as the view moves) */
   int bar_width, bar_total, bar_top, bar_above;
   int scroll_acc; /* a fine scroll's rest, short of a row */
+  /* the view drawn gliding to its row where the screen draws layers
+   * (core/glide.h); glide_width the columns it was drawn at (a reflow,
+   * new text: no glide) */
+  CTUI_GLIDE glide;
+  int glide_width;
 } CTUI_TEXTVIEW;
 
 /* shows text (len bytes, the app's), from the top: 0, or -1 without

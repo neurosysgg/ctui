@@ -12,6 +12,7 @@
 #include "core/deflate.h"
 #include "core/event.h"
 #include "core/gfx.h"
+#include "core/glide.h"
 #include "core/group.h"
 #include "core/input.h"
 #include "core/io.h"

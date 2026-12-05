@@ -299,6 +299,12 @@ void ctui_gfx_kitty_animate(unsigned int image_id, int first_gap_ms);
  * safe from a plain render()); only once CTUI_GFX_KITTY was negotiated.
  * No-op (logs E_WRN) if stdout isn't a real terminal or the arguments
  * are unusable. */
+/* a placement id's flag: the placement is in the spill row of the scroll
+ * layer just above the row it's at (screen.h), drawn up with that layer
+ * and clipped to it -- a placement on that row without it is the row's
+ * own, whatever layer ends above. Only puts drawn into a spill
+ * (CTUI_WIDGET.layer_spill) carry it, only where layers are drawn */
+#define CTUI_GFX_PUT_SPILL 0x80000000u
 void ctui_gfx_kitty_put(unsigned int image_id, unsigned int placement_id,
                         int row, int col, int cols, int rows, int z);
 

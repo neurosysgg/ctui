@@ -100,6 +100,7 @@ void ctui_app_render(CTUI_APP *app, CTUI_SCREEN *screen) {
   ctui_logf(E_INF, "[CTUI:APP] - render pass @ tick %d (%d widgets)\n",
             ctui_tick_advance(), app->count);
   ctui_compositor_clear(app->comp);
+  app->comp->layers = ctui_screen_layers_drawn(screen);
   if (app->render_begin) {
     app->render_begin(app->render_arg);
   }

@@ -79,6 +79,11 @@ struct CTUI_WIDGET {
    * >members), nothing walked the other direction before this. */
   CTUI_WIDGET *parent;
 
+  /* 1 on the one-row widget ctui_widget_layer() makes over a layer's
+   * spill: what it puts as pixel placements goes with that layer
+   * (CTUI_GFX_PUT_SPILL) */
+  int layer_spill;
+
   /* set on a PARENT widget (self) by ctui_split_layout() to a checker
    * that reports whether child is currently one of self's active
    * children (split->children[0..count)); NULL means "always active,"
@@ -288,6 +293,15 @@ typedef void (*CTUI_WIDGET_DRAWN_HOOK)(const char *kind, void *obj, int x,
                                        int y, int w, int h, void *arg);
 /* hook (NULL: none) called with arg for every draw from now on */
 void ctui_widget_drawn_hook(CTUI_WIDGET_DRAWN_HOOK hook, void *arg);
+
+/* self's rows [row, row + rows), its first cols columns, as a scroll layer
+ * this frame (compositor.h): its slot, or -1 (the screen draws none, or
+ * none's free -- then draw as ever: whole rows). spill (NULL: not wanted)
+ * becomes a widget one row high over the row below them, the layer's
+ * spill, there on screen (y) but drawn into the spill: the row coming in
+ * as the layer's drawn up, with the same calls as any row. */
+int ctui_widget_layer(const CTUI_WIDGET *self, CTUI_COMPOSITOR *comp, int row,
+                      int rows, int cols, CTUI_WIDGET *spill);
 /* obj drawn by self at its cells col, row, w x h (local, as
  * ctui_widget_putc()'s) */
 void ctui_widget_drawn(const CTUI_WIDGET *self, const char *kind, void *obj,

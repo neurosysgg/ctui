@@ -346,7 +346,8 @@ int ctui_drawn_under_z(CTUI_DRAWN_UNDER *u, const CTUI_WIDGET *self, int row,
     u->cap_next = cap;
   }
   u->next[u->nnext++] =
-      (CTUI_DRAWN_PUT){id, self->y + row + 1, self->x + col + 1, cols, rows, z};
+      (CTUI_DRAWN_PUT){id, self->y + row + 1, self->x + col + 1, cols, rows,
+                       z,  self->layer_spill};
   return 1;
 }
 
@@ -363,12 +364,17 @@ void ctui_drawn_under_end(CTUI_DRAWN_UNDER *u) {
       continue;
     }
     /* the same pair again moves it; another image's leaves */
-    if (was && (!now || was->id != now->id)) {
-      ctui_gfx_kitty_unput(was->id, put_id(u, i));
+    /* a spill's is another placement: the flag's in its id */
+    unsigned int wid =
+        put_id(u, i) | (was && was->spill ? CTUI_GFX_PUT_SPILL : 0);
+    unsigned int nid =
+        put_id(u, i) | (now && now->spill ? CTUI_GFX_PUT_SPILL : 0);
+    if (was && (!now || was->id != now->id || wid != nid)) {
+      ctui_gfx_kitty_unput(was->id, wid);
     }
     if (now) {
-      ctui_gfx_kitty_put(now->id, put_id(u, i), now->row, now->col, now->cols,
-                         now->rows, now->z);
+      ctui_gfx_kitty_put(now->id, nid, now->row, now->col, now->cols, now->rows,
+                         now->z);
     }
   }
   CTUI_DRAWN_PUT *t = u->put;

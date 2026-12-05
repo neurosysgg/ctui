@@ -37,6 +37,9 @@ static int g_independent_count, g_independent_cap;
 static CTUI_TIMER_GROUP **g_groups;
 static int g_group_count, g_group_cap;
 
+/* ctui_timer_frame()'s: when the next frame's due (now_ms()), 0 none */
+static long g_frame_ms;
+
 static long now_ms(void) {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -183,8 +186,15 @@ void ctui_timer_cancel(CTUI_TIMER *timer) {
   }
 }
 
+void ctui_timer_frame(int ms) {
+  long at = now_ms() + (ms > 0 ? ms : 0);
+  if (!g_frame_ms || at < g_frame_ms) {
+    g_frame_ms = at;
+  }
+}
+
 long ctui_timer_ms_until_due(void) {
-  long earliest = -1;
+  long earliest = g_frame_ms ? g_frame_ms : -1;
   for (int i = 0; i < g_group_count; i++) {
     if (earliest < 0 || g_groups[i]->next_fire_ms < earliest) {
       earliest = g_groups[i]->next_fire_ms;
@@ -213,7 +223,11 @@ static int fire(CTUI_TIMER *timer) {
 
 int ctui_timer_tick(void) {
   long now = now_ms();
-  int changed = 0;
+  /* a frame asked for: one more drawn (and maybe asked for again there) */
+  int changed = g_frame_ms && now >= g_frame_ms;
+  if (changed) {
+    g_frame_ms = 0;
+  }
   g_ticking = 1;
 
   for (int i = 0; i < g_group_count; i++) {
@@ -256,6 +270,7 @@ int ctui_timer_tick(void) {
 }
 
 void ctui_timer_reset(void) {
+  g_frame_ms = 0;
   for (int i = 0; i < g_group_count; i++) {
     for (int m = 0; m < g_groups[i]->member_count; m++) {
       free(g_groups[i]->members[m]);

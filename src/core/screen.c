@@ -172,6 +172,10 @@ void ctui_screen_layer_offset(CTUI_SCREEN *s, int i, int dx, int dy) {
   s->layer[i].dy = (uint16_t)dy;
 }
 
+int ctui_screen_layers_drawn(const CTUI_SCREEN *s) {
+  return s && s->sink && s->sink->layers && s->sink->layers(s->sink_ctx);
+}
+
 CTUI_CELL *ctui_screen_layer_cell(CTUI_SCREEN *s, int i, int r, int c) {
   if (i < 0 || i >= CTUI_LAYERS || !s->layer[i].rows) {
     return NULL;

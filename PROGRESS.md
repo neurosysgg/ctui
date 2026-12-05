@@ -314,6 +314,49 @@ terminal resize.
   and spill cell, dropped, an offset past a cell held), link_test (a
   layer, spill and offset reach the host; an offset alone; dropped;
   layers and spill runs out of bounds refused).
+- [x] **Lists glide: the table and the textview on layers, every app
+  for free** (2026-12-05, ctui-wm's notes/mouse.md s5: "just works" in
+  the apps, not one implementation each). Four pieces, no app changes:
+  (1) the compositor holds layers as the screen does --
+  `ctui_compositor_layer()` (the next free slot; -1 when the screen
+  draws none: `comp->layers`, set by `ctui_app_render()` from the sink's
+  new optional `layers` slot, which vk's and the link's -- once the host
+  offered LAYER_CAN -- answer 1), `_layer_offset()`, `_layer_cell()`;
+  its cells grew the spills, `ctui_compositor_blit()` hands grid, spills
+  and layers on in one go (a frame without them drops the screen's).
+  `ctui_widget_layer(self, comp, row, rows, cols, &spill)` declares one
+  over a widget's rows and makes `spill` a one-row widget over the row
+  below them, drawn into the spill with the usual calls (writes may reach
+  one past the grid's last row there; `CTUI_WIDGET.layer_spill`, before
+  `is_active_child`). (2) `ctui_timer_frame(ms)`: the next
+  `ctui_timer_tick()` from then reports a change, so `ctui_app_run()`
+  draws once more -- a render can animate itself. (3) `core/glide.h`:
+  `ctui_glide_follow(g, row, ch, far, &row, &dy)`, a drawn position easing
+  after a logical row (exponential, `CTUI_GLIDE_TAU_MS` 25: three rows
+  ~95 % there in 75 ms; a jump past `far` rows lands at once; asks for a
+  frame while it moves), `ctui_glide_ease()` the bare step (ctui-term's
+  history uses it). (4) `CTUI_TABLE` and `CTUI_TEXTVIEW` keep `scroll` /
+  `top` as ever (jumped to at once: the apps that read them unchanged)
+  and draw from the eased position on a layer while it moves -- the row
+  coming in drawn into the spill, the scrollbar and header outside the
+  layer; new rows (`count` changed) or a reflow land at once. So
+  whatever moves a view by a page or less glides: keys, the wheel, the
+  scrollbar. Over a terminal nothing changes (no layer, no glide). And
+  vk moves pixel placements with the layer their cell is in (the look's
+  selection and hover bars), clipped to its rect: a placement is 12
+  words now (a clip rect), the shader's origin signed. One on the row
+  below a layer is that row's own unless its id carries
+  `CTUI_GFX_PUT_SPILL`, which drawn.c's under-placements get from a spill
+  widget -- else a status bar's button under a list would vanish during
+  a glide. tests: compositor_test (none without layers; slots; the cell
+  map; blit hands them on and drops them; a widget's spill row, at the
+  grid's bottom too), timer_test (a frame asked for: one tick's change;
+  the ease on a fixed clock: starts, 63 % in 25 ms, settles, upward,
+  past `far`, no pixels, reset), table_test (a layer under the header
+  with the next row in its spill, pixels up, settled to none, a jump
+  past a page, a terminal), vk_test (placements 7 px up with their
+  layer, clipped at its top, a spill one in its bottom pixels, the row
+  below's own left alone).
 
 - [x] **kitty's feature query: `CTUI_KITTY_GFX.e`** (2026-12-03, kitty
   0.51.1's "kitty as the spec" pass). kitty 0.50 added the graphics key
