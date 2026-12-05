@@ -358,7 +358,13 @@ ever set; every other widget leaves both `NULL`.
   each row's first cell names its column (0) in `kitty_col`, sent as the
   column diacritic after the row's, so the same image twice side by side
   shows twice; the other columns are counted from that edge, so keep it
-  visible.
+  visible -- or put the part in view with
+  `ctui_widget_put_kitty_placeholder_part(widget, comp, row, col,
+  image_id, img_rows, from_row, from_col, cols, rows, bg)`: the block of
+  an image `img_rows` high from its cell (`from_row`, `from_col`) on,
+  each row's first cell naming its column (up to 254) and every row its
+  own, for a picture scrolled partly out of view (`ctui_drawn_put_part()`
+  the same for a drawn control).
 - `ctui_widget_contains(widget, row, col)` — hit test of an absolute
   cell against `x/y/w/h`, for `CTUI_MOUSE_EVENT_DATA`.
 - `ctui_widget_tick_advance(widget)` — per-widget frame counter, for
