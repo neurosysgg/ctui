@@ -60,6 +60,7 @@ struct CTUI_LINK {
   int dnd_can; /* the host sent DND_CAN (since its last RESET) */
   int scroll_can; /* the host sent SCROLL_CAN (since its last RESET) */
   int layer_can;  /* the host sent LAYER_CAN (since its last RESET) */
+  int crop_can;   /* the host sent CROP_CAN (since its last RESET) */
   /* the cells the grid holds: its own, then (a host that makes them) the
    * layers' spills -- all of them or none */
   size_t ncells;
@@ -502,6 +503,30 @@ static void g_put(void *ctx, unsigned int image_id, unsigned int placement_id,
   rec_gfx(ctx, CTUI_LINK_G_PUT, &g, NULL);
 }
 
+static void g_put_src(void *ctx, unsigned int image_id,
+                      unsigned int placement_id, int row, int col, int cols,
+                      int rows, int z, int sx, int sy, int sw, int sh) {
+  CTUI_LINK *l = ctx;
+  if (!l->crop_can) {
+    return; /* ctui_gfx_kitty_put_src() asked g_put_src_ok() first */
+  }
+  CTUI_LINK_M_GFX g = {.id = image_id,
+                       .id2 = placement_id,
+                       .row = row,
+                       .col = col,
+                       .cols = cols,
+                       .rows = rows,
+                       .z = z,
+                       .x = sx,
+                       .y = sy,
+                       .w = sw,
+                       .h = sh};
+  send0(l, CTUI_LINK_G_PUT, &g, sizeof g);
+  rec_gfx(l, CTUI_LINK_G_PUT, &g, NULL);
+}
+
+static int g_put_src_ok(void *ctx) { return ((CTUI_LINK *)ctx)->crop_can; }
+
 static void g_unput(void *ctx, unsigned int image_id,
                     unsigned int placement_id) {
   CTUI_LINK_M_GFX g = {.id = image_id, .id2 = placement_id};
@@ -524,6 +549,8 @@ static const CTUI_GFX_SINK k_gfx = {
     .put = g_put,
     .unput = g_unput,
     .flush = g_flush,
+    .put_src = g_put_src,
+    .put_src_ok = g_put_src_ok,
 };
 
 /* --- the host's messages --- */
@@ -544,6 +571,7 @@ static void take_reset(CTUI_LINK *l) {
   l->dnd_can = 0; /* a new host says again whether it does */
   l->scroll_can = 0;
   l->layer_can = 0;
+  l->crop_can = 0;
   l->layers_dirty = 0;
   if (l->told) {
     memset(l->told, 0, l->n_told);
@@ -679,6 +707,9 @@ static int take(CTUI_LINK *l, long len, int fd) {
   case CTUI_LINK_SCROLL_CAN:
     l->scroll_can = 1;
     want_scroll(l);
+    break;
+  case CTUI_LINK_CROP_CAN:
+    l->crop_can = 1;
     break;
   case CTUI_LINK_LAYER_CAN:
     /* the layers and spills go from the next frame: every cell again */

@@ -373,6 +373,24 @@ terminal resize.
   clicks, I/O and timers draw at once as before -- the harness reads a
   key's or a click's frame as soon as it's answered (an all-event cap
   failed harness_test). ctui-daw measured it in its own notes.
+- [x] **A put cropped: `ctui_gfx_kitty_put_src()`** (2026-12-05, ctui-daw's
+  Arrangement as tiles: strips of a lane moved by puts, cut off at the
+  timeline's edges). A placement of the image's pixel rect sx, sy, sw x sh
+  alone, scaled into its cells as a put scales the whole; -1 where nothing
+  crops (`ctui_gfx_kitty_put_src_ok()`). kitty: its own `x y w h` on
+  `a=p`. The sink's two new optional slots, `put_src` and `put_src_ok`.
+  src/vk/: a placement keeps the rect and the record's writer draws the
+  whole image around it at that scale, clipped to the cells (and the
+  layer's clip): no shader change. The link: no new message -- the put's
+  `x y w h` carry it, sent only to a host that offered
+  `CTUI_LINK_CROP_CAN` (after HELLO and every RESET, when its gfx sink
+  crops), kept for replay as any put; the host hands a put with a rect to
+  `put_src`. A commit of 0 x 0 cells now holds the image without placing
+  it (kitty's a=t; the card drops its placement 0), so a tile is shown by
+  its cropped put alone. tests: kitty_protocol_test (the escape, the bad rects),
+  vk_test (half an image in its cells unscaled, nothing either side; a
+  quarter scaled into them), link_test (no CROP_CAN: refused, nothing
+  sent; with it: put_src at the host, a plain put still put).
 
 - [x] **kitty's feature query: `CTUI_KITTY_GFX.e`** (2026-12-03, kitty
   0.51.1's "kitty as the spec" pass). kitty 0.50 added the graphics key

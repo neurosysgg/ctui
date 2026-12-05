@@ -78,6 +78,7 @@ typedef struct {
   unsigned id, pid;
   int row, col, cols, rows, z; /* 0-based cells */
   int px, py, pw, ph; /* display_px()'s rect in the cells' pixels; pw 0: the cells */
+  int sx, sy, sw, sh; /* put_src()'s rect of the image's texels; sw 0: all */
 } PLC;
 
 /* the font's size: kitty's default, 11 pt at 96 dpi a logical pixel */
@@ -1834,6 +1835,19 @@ static unsigned record(CTUI_VK *vk, VkCommandBuffer cmd, int img, int fresh) {
       uint32_t *p = st + off;
       long r[4], c[4];
       plc_shown(vk, pl, r, c);
+      if (pl->sw > 0 && pl->sh > 0) {
+        /* a source rect at the cells: the clip shrunk to them, the whole
+         * image drawn around them at the same scale */
+        c[0] = c[0] > r[0] ? c[0] : r[0];
+        c[1] = c[1] > r[1] ? c[1] : r[1];
+        c[2] = c[2] < r[0] + r[2] ? c[2] : r[0] + r[2];
+        c[3] = c[3] < r[1] + r[3] ? c[3] : r[1] + r[3];
+        const long w = r[2], h = r[3];
+        r[0] -= (long)pl->sx * w / pl->sw;
+        r[1] -= (long)pl->sy * h / pl->sh;
+        r[2] = (long)im->w * w / pl->sw;
+        r[3] = (long)im->h * h / pl->sh;
+      }
       for (int q = 0; q < 4; q++) {
         p[q] = (uint32_t)r[q];
         p[8 + q] = (uint32_t)(c[q] < 0 ? 0 : c[q]);
@@ -1992,7 +2006,8 @@ static IMG *img_get(CTUI_VK *vk, unsigned id, int w, int h) {
 /* placement (id, pid) at kitty's 1-based (row, col), cols x rows cells,
  * z: its old place and the new one painted again */
 static void plc_set(CTUI_VK *vk, unsigned id, unsigned pid, int row, int col,
-                    int cols, int rows, int z, const int px[4]) {
+                    int cols, int rows, int z, const int px[4],
+                    const int src[4]) {
   PLC *p = NULL;
   for (unsigned i = 0; i < vk->nplc && !p; i++) {
     if (vk->plcs[i].id == id && vk->plcs[i].pid == pid) {
@@ -2014,12 +2029,18 @@ static void plc_set(CTUI_VK *vk, unsigned id, unsigned pid, int row, int col,
   } else {
     mark_plc(vk, p);
   }
-  *p = (PLC){id, pid, row - 1, col - 1, cols, rows, z, 0, 0, 0, 0};
+  *p = (PLC){id, pid, row - 1, col - 1, cols, rows, z, 0, 0, 0, 0, 0, 0, 0, 0};
   if (px) {
     p->px = px[0];
     p->py = px[1];
     p->pw = px[2];
     p->ph = px[3];
+  }
+  if (src) {
+    p->sx = src[0];
+    p->sy = src[1];
+    p->sw = src[2];
+    p->sh = src[3];
   }
   mark_plc(vk, p);
   vk->places_up = 1;
@@ -2041,7 +2062,7 @@ static void display_at(CTUI_VK *vk, int row, int col, int cell_cols,
   }
   memcpy(im->px, rgba, (size_t)width * (size_t)height * 4u);
   mark_id(vk, image_id);
-  plc_set(vk, image_id, 0, row, col, cell_cols, cell_rows, z, px);
+  plc_set(vk, image_id, 0, row, col, cell_cols, cell_rows, z, px, NULL);
 }
 
 static void s_display(void *ctx, int row, int col, int cell_cols,
@@ -2076,13 +2097,7 @@ static unsigned char *s_begin(void *ctx, unsigned int image_id, int width,
 }
 
 static void s_commit(void *ctx, unsigned int image_id, int row, int col,
-                     int cell_cols, int cell_rows, int z) {
-  CTUI_VK *vk = ctx;
-  if (img_find(vk, image_id)) {
-    mark_id(vk, image_id);
-    plc_set(vk, image_id, 0, row, col, cell_cols, cell_rows, z, NULL);
-  }
-}
+                     int cell_cols, int cell_rows, int z);
 
 /* kitty keeps an image a freed CTUI_GFX_KITTY_IMAGE showed: so do we */
 static void s_free(void *ctx, unsigned int image_id) {
@@ -2215,7 +2230,36 @@ static void s_put(void *ctx, unsigned int image_id, unsigned int placement_id,
               image_id, cols, rows);
     return;
   }
-  plc_set(ctx, image_id, placement_id, row, col, cols, rows, z, NULL);
+  plc_set(ctx, image_id, placement_id, row, col, cols, rows, z, NULL, NULL);
+}
+
+/* put() of the texels sx, sy, sw x sh alone: drawn as the whole image
+ * around them, clipped to the cells (the records' writer) */
+static void s_put_src(void *ctx, unsigned int image_id,
+                      unsigned int placement_id, int row, int col, int cols,
+                      int rows, int z, int sx, int sy, int sw, int sh) {
+  if (cols <= 0 || rows <= 0 || sw <= 0 || sh <= 0 || sx < 0 || sy < 0) {
+    ctui_logf(E_WRN, "[CTUI:VK] - put_src of image %u rejected\n", image_id);
+    return;
+  }
+  const int src[4] = {sx, sy, sw, sh};
+  plc_set(ctx, image_id, placement_id, row, col, cols, rows, z, NULL, src);
+}
+
+static void s_unput(void *ctx, unsigned int image_id,
+                    unsigned int placement_id);
+
+static void s_commit(void *ctx, unsigned int image_id, int row, int col,
+                     int cell_cols, int cell_rows, int z) {
+  CTUI_VK *vk = ctx;
+  if (img_find(vk, image_id)) {
+    mark_id(vk, image_id);
+    if (cell_cols == 0 && cell_rows == 0) {
+      s_unput(vk, image_id, 0); /* held only: its puts show it */
+    } else {
+      plc_set(vk, image_id, 0, row, col, cell_cols, cell_rows, z, NULL, NULL);
+    }
+  }
 }
 
 static void s_unput(void *ctx, unsigned int image_id,
@@ -2235,9 +2279,9 @@ static void s_flush(void *ctx) { (void)ctx; }
 
 const CTUI_GFX_SINK *ctui_vk_gfx_sink(void) {
   static const CTUI_GFX_SINK sink = {
-      s_display,    s_begin,      s_commit,     s_free,
-      s_delete,     s_place_file, s_place_rgba, s_display_px,
-      s_wipe,       s_put,        s_unput,      s_flush};
+      s_display,    s_begin,      s_commit,     s_free, s_delete,
+      s_place_file, s_place_rgba, s_display_px, s_wipe, s_put,
+      s_unput,      s_flush,      s_put_src,    NULL};
   return &sink;
 }
 

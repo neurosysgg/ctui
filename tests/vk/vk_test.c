@@ -2002,6 +2002,11 @@ static void test_layers(CTUI_VK *vk, CTUI_APP *app, CTUI_SCREEN *screen) {
 /* pixel placements in a scroll layer (the look's selection bars): drawn
  * up with it, clipped to its rect; one anchored on the row below it (the
  * spill's) comes in at its bottom */
+static int bluish(uint32_t px) {
+  return (px >> 16 & 0xffu) > 0xa0 && (px & 0xffu) < 0x40 &&
+         (px >> 8 & 0xffu) < 0x40;
+}
+
 static int greenish(uint32_t px) {
   return (px >> 8 & 0xffu) > 0xa0 && (px & 0xffu) < 0x40;
 }
@@ -2059,6 +2064,78 @@ static void test_layer_places(CTUI_VK *vk, CTUI_APP *app, CTUI_SCREEN *screen) {
   ctui_screen_flush(screen);
   paint(vk);
   ctui_gfx_set_sink(NULL, NULL);
+}
+
+/* put_src(): a strip of a wide image at its cells, nothing past them --
+ * the right half of a green|blue image shown in two cells */
+static void test_put_src(CTUI_VK *vk, CTUI_APP *app, CTUI_SCREEN *screen) {
+  ctui_app_render(app, screen);
+  ctui_screen_flush(screen);
+  const int iw = 4 * (int)GW, ih = (int)GH;
+  uint8_t *px = malloc((size_t)iw * ih * 4);
+  if (!px) {
+    CTUI_TEST_ASSERT(0, "memory for the strip's image");
+    return;
+  }
+  for (int y = 0; y < ih; y++) {
+    for (int x = 0; x < iw; x++) {
+      uint8_t *q = px + ((size_t)y * iw + x) * 4;
+      int right = x >= iw / 2;
+      q[0] = 0, q[1] = right ? 0 : 220, q[2] = right ? 220 : 0, q[3] = 255;
+    }
+  }
+  ctui_gfx_set_sink(ctui_vk_gfx_sink(), vk);
+  ctui_gfx_set_mode(CTUI_GFX_KITTY);
+  CTUI_TEST_ASSERT(ctui_gfx_kitty_put_src_ok(), "the card's sink crops");
+  /* the image held, placed nowhere (a commit of no cells); its right half
+   * put at (2, 5): cells 4 and 5 of row 1 */
+  CTUI_GFX_KITTY_IMAGE *img = ctui_gfx_kitty_image_new(31);
+  unsigned char *to = img ? ctui_gfx_kitty_image_begin(img, iw, ih, 0) : NULL;
+  if (to) {
+    memcpy(to, px, (size_t)iw * ih * 4);
+    ctui_gfx_kitty_image_commit(img, 6, 20, 0, 0, -1);
+  }
+  int r = ctui_gfx_kitty_put_src(31, 2, 2, 5, 2, 1, -1, iw / 2, 0, iw / 2, ih);
+  ctui_screen_flush(screen);
+  paint(vk);
+  const unsigned y = GH + GH / 2;
+  int seen = 0;
+  for (unsigned x = 0; x < W; x++) {
+    seen += greenish(g_px[(5 * GH + GH / 2) * W + x]) ||
+            bluish(g_px[(5 * GH + GH / 2) * W + x]);
+  }
+  CTUI_TEST_ASSERT(to && !seen,
+                   "a commit of no cells: held, not shown "
+                   "(%d pixels of it on the last row)",
+                   seen);
+  uint32_t in4 = g_px[y * W + 4 * GW + 2], in5 = g_px[y * W + 5 * GW + 6];
+  uint32_t out3 = g_px[y * W + 3 * GW + 6], out6 = g_px[y * W + 6 * GW + 2];
+  CTUI_TEST_ASSERT(r == 0 && bluish(in4) && bluish(in5) && !greenish(in4),
+                   "the right half in the two cells, unscaled (%08x %08x)", in4,
+                   in5);
+  CTUI_TEST_ASSERT(!bluish(out3) && !greenish(out3) && !bluish(out6) &&
+                       !greenish(out6),
+                   "nothing of it either side: the green half left of them "
+                   "cut off (%08x %08x)",
+                   out3, out6);
+  /* the left quarter scaled into the same two cells: green, doubled */
+  ctui_gfx_kitty_put_src(31, 2, 2, 5, 2, 1, -1, 0, 0, iw / 4, ih);
+  ctui_screen_flush(screen);
+  paint(vk);
+  in4 = g_px[y * W + 4 * GW + 2], in5 = g_px[y * W + 5 * GW + 6];
+  CTUI_TEST_ASSERT(greenish(in4) && greenish(in5) &&
+                       !bluish(g_px[y * W + 6 * GW + 2]),
+                   "a quarter scaled into the cells: green across, still "
+                   "nothing past them");
+  CTUI_TEST_ASSERT(ctui_gfx_kitty_put_src(31, 2, 2, 5, 2, 1, -1, 0, 0, 0, ih) ==
+                       -1,
+                   "an empty rect refused");
+  ctui_gfx_kitty_image_free(img);
+  ctui_gfx_kitty_delete(31);
+  ctui_screen_flush(screen);
+  paint(vk);
+  ctui_gfx_set_sink(NULL, NULL);
+  free(px);
 }
 
 static void test_vk(void) {
@@ -2177,6 +2254,7 @@ static void test_vk(void) {
   test_wipe(vk, &app, screen);
   test_layers(vk, &app, screen);
   test_layer_places(vk, &app, screen);
+  test_put_src(vk, &app, screen);
   test_glyphs();
   test_color();
   test_faces();

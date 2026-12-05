@@ -201,7 +201,9 @@ const CTUI_SCREEN_SINK *ctui_vk_screen_sink(void);
  * background is the default), z >= 0 over them, by z then id, alpha
  * blended -- each scaled to its cells by area average (nearest when
  * enlarged). delete() takes one away with its placements; put()/unput()
- * place an image held already (placement 0 is display()'s). place_file()
+ * place an image held already (placement 0 is display()'s), put_src() a
+ * rect of its texels alone (the whole image drawn around it at that scale,
+ * clipped to the cells). place_file()
  * decodes the PNG (look/png.h) for the placeholder cells naming its id,
  * place_rgba() takes the pixels (look's drawn controls: no file at all):
  * fit into its cols x rows as kitty does (the aspect kept, centred) */

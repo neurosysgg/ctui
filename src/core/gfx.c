@@ -573,6 +573,12 @@ void ctui_gfx_kitty_probe_shm(void) {
             reply_len, ctui_tick_advance());
 }
 
+/* a commit or display of 0 x 0 cells: the pixels sent and held, nothing
+ * placed (a=t) -- put() / put_src() show them */
+static int held(int cell_cols, int cell_rows) {
+  return cell_cols == 0 && cell_rows == 0;
+}
+
 /* t=d (direct): base64-encode payload and write it in CTUI_KITTY_CHUNK
  * pieces -- the only transport that existed before Phase 6, unchanged in
  * behavior from before this split, just factored out so
@@ -619,7 +625,7 @@ static void kitty_display_td(int row, int col, int cell_cols, int cell_rows,
    * move here only ever fights that -- this surfaced as the whole screen
    * drifting upward on every redraw once a Kitty image (ctui-mus's footer
    * border) first reached the last row. */
-  CTUI_KITTY_GFX g = {.a = 'T',
+  CTUI_KITTY_GFX g = {.a = held(cell_cols, cell_rows) ? 't' : 'T',
                       .f = 32,
                       .o = use_compression ? 'z' : 0,
                       .s = (uint32_t)width,
@@ -721,7 +727,7 @@ static void kitty_display_shm(int row, int col, int cell_cols, int cell_rows,
    * terminal never reads it at all -- see its own doc comment. */
   kitty_shm_track(name);
 
-  CTUI_KITTY_GFX g = {.a = 'T',
+  CTUI_KITTY_GFX g = {.a = held(cell_cols, cell_rows) ? 't' : 'T',
                       .f = 32,
                       .o = use_compression ? 'z' : 0,
                       .t = 's',
@@ -1066,7 +1072,7 @@ size_t ctui_gfx_kitty_image_commit_escape(CTUI_GFX_KITTY_IMAGE *img, int row,
   img->last = img->open;
   img->open = -1;
 
-  CTUI_KITTY_GFX g = {.a = 'T',
+  CTUI_KITTY_GFX g = {.a = held(cell_cols, cell_rows) ? 't' : 'T',
                       .f = 32,
                       .t = 's',
                       .s = (uint32_t)b->w,
@@ -1385,11 +1391,27 @@ void ctui_gfx_kitty_animate(unsigned int image_id, int first_gap_ms) {
  * bytes); the length, or 0 if it doesn't fit or the arguments are
  * unusable. Non-static only for tests/kitty_protocol_test.c, like
  * ctui_gfx_kitty_place_file_escape(); not in gfx.h. */
+size_t ctui_gfx_kitty_put_src_escape(char *out, size_t cap,
+                                     unsigned int image_id,
+                                     unsigned int placement_id, int row,
+                                     int col, int cols, int rows, int z, int sx,
+                                     int sy, int sw, int sh);
 size_t ctui_gfx_kitty_put_escape(char *out, size_t cap, unsigned int image_id,
                                  unsigned int placement_id, int row, int col,
                                  int cols, int rows, int z) {
+  return ctui_gfx_kitty_put_src_escape(out, cap, image_id, placement_id, row,
+                                       col, cols, rows, z, 0, 0, 0, 0);
+}
+
+/* the same with a source rect (sw 0: the whole image) */
+size_t ctui_gfx_kitty_put_src_escape(char *out, size_t cap,
+                                     unsigned int image_id,
+                                     unsigned int placement_id, int row,
+                                     int col, int cols, int rows, int z, int sx,
+                                     int sy, int sw, int sh) {
   if (image_id == 0 || placement_id == 0 || row < 1 || col < 1 || cols < 1 ||
-      rows < 1) {
+      rows < 1 || sx < 0 || sy < 0 || sw < 0 || sh < 0 ||
+      (sw > 0) != (sh > 0)) {
     return 0;
   }
   /* C=1: the cursor stays (see ctui_gfx_kitty_display()) */
@@ -1401,6 +1423,12 @@ size_t ctui_gfx_kitty_put_escape(char *out, size_t cap, unsigned int image_id,
                       .z = z,
                       .q = 1,
                       .C = 1};
+  if (sw > 0) {
+    g.x = (uint32_t)sx;
+    g.y = (uint32_t)sy;
+    g.w = (uint32_t)sw;
+    g.h = (uint32_t)sh;
+  }
   int n = snprintf(out, cap, "\x1b[%d;%dH", row, col);
   if (n < 0 || (size_t)n >= cap) {
     return 0;
@@ -1447,6 +1475,41 @@ void ctui_gfx_kitty_put(unsigned int image_id, unsigned int placement_id,
     return;
   }
   kitty_batch_append(out, n);
+}
+
+int ctui_gfx_kitty_put_src_ok(void) {
+  if (g_sink) {
+    return g_sink->put_src &&
+           (!g_sink->put_src_ok || g_sink->put_src_ok(g_sink_ctx));
+  }
+  return (ctui_g_gfx_mode & CTUI_GFX_KITTY) && isatty(STDOUT_FILENO);
+}
+
+int ctui_gfx_kitty_put_src(unsigned int image_id, unsigned int placement_id,
+                           int row, int col, int cols, int rows, int z, int sx,
+                           int sy, int sw, int sh) {
+  if (sw < 1 || sh < 1 || sx < 0 || sy < 0 || !ctui_gfx_kitty_put_src_ok()) {
+    return -1;
+  }
+  if (g_sink) {
+    g_sink->put_src(g_sink_ctx, image_id, placement_id, row, col, cols, rows, z,
+                    sx, sy, sw, sh);
+    return 0;
+  }
+  char out[192];
+  size_t n =
+      ctui_gfx_kitty_put_src_escape(out, sizeof out, image_id, placement_id,
+                                    row, col, cols, rows, z, sx, sy, sw, sh);
+  if (n == 0) {
+    ctui_logf(E_WRN,
+              "[CTUI:GFX] - kitty_put_src rejected @ tick %d (id=%u, p=%u, "
+              "%dx%d @ %d,%d)\n",
+              ctui_tick_advance(), image_id, placement_id, cols, rows, row,
+              col);
+    return -1;
+  }
+  kitty_batch_append(out, n);
+  return 0;
 }
 
 void ctui_gfx_kitty_unput(unsigned int image_id, unsigned int placement_id) {

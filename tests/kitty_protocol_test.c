@@ -61,6 +61,11 @@ extern size_t ctui_gfx_kitty_place_file_escape(char *out, size_t cap,
                                                int rows);
 
 /* and ctui_gfx_kitty_put() / _unput()'s */
+extern size_t ctui_gfx_kitty_put_src_escape(char *out, size_t cap,
+                                            unsigned int image_id,
+                                            unsigned int placement_id, int row,
+                                            int col, int cols, int rows, int z,
+                                            int sx, int sy, int sw, int sh);
 extern size_t ctui_gfx_kitty_put_escape(char *out, size_t cap,
                                         unsigned int image_id,
                                         unsigned int placement_id, int row,
@@ -458,6 +463,21 @@ static void test_put_escape(void) {
           ctui_gfx_kitty_put_escape(out, 12, 7, 3, 5, 12, 6, 1, 0) == 0,
       "put refuses image or placement id 0, a cell off the screen, no "
       "cells, a buffer too small");
+  n = ctui_gfx_kitty_put_src_escape(out, sizeof out, 7, 3, 5, 12, 4, 2, -5, 100,
+                                    0, 40, 30);
+  want = "\x1b[5;12H\x1b_Ga=p,i=7,p=3,q=1,w=40,h=30,x=100,c=4,r=2,z=-5,C=1"
+         "\x1b\\";
+  CTUI_TEST_ASSERT(n == strlen(want) && memcmp(out, want, n) == 0,
+                   "put with a source rect: kitty's x y w h, the pixels 100.. "
+                   "140 of the image's top 30 rows into 4x2 cells: got %.*s",
+                   (int)n, out);
+  CTUI_TEST_ASSERT(
+      ctui_gfx_kitty_put_src_escape(out, sizeof out, 7, 3, 5, 12, 4, 2, 0, -1,
+                                    0, 40, 30) == 0 &&
+          ctui_gfx_kitty_put_src_escape(out, sizeof out, 7, 3, 5, 12, 4, 2, 0,
+                                        0, 0, 40, 0) == 0,
+      "put with a source rect refuses a rect before 0, a width without a "
+      "height");
   n = ctui_gfx_kitty_unput_escape(out, sizeof out, 7, 3);
   want = "\x1b_Ga=d,d=i,i=7,p=3,q=1\x1b\\";
   CTUI_TEST_ASSERT(n == strlen(want) && memcmp(out, want, n) == 0,

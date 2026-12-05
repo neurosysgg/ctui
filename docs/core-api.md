@@ -196,6 +196,15 @@ just the type and the `CTUI_COLOR_*` basic-color enum.
   caller tracks what it put and takes away what moved or went. Batched,
   so safe from a plain `render()`.
 
+- `ctui_gfx_kitty_put_src(image_id, placement_id, row, col, cols, rows, z,
+  sx, sy, sw, sh)` — `ctui_gfx_kitty_put()` of the image's pixel rect sx,
+  sy, sw x sh alone (kitty's `x y w h`), scaled into the cells as put()
+  scales the whole: a strip of a wide image where it's cut off, the rest
+  never drawn. 0 once placed, -1 where nothing crops or the rect is
+  unusable. `ctui_gfx_kitty_put_src_ok()` says beforehand: kitty itself,
+  or a sink with `put_src` (the card's; a link once its host sent
+  `CTUI_LINK_CROP_CAN`).
+
 Every kitty escape these send is built by `kitty.h` below.
 
 ## `kitty.h` — kitty's escape codes, built so they parse

@@ -84,6 +84,15 @@ typedef struct {
               int row, int col, int cols, int rows, int z);
   void (*unput)(void *ctx, unsigned int image_id, unsigned int placement_id);
   void (*flush)(void *ctx);
+  /* put() of the image's pixel rect sx, sy, sw x sh alone, scaled into the
+   * cells as put() scales the whole (ctui_gfx_kitty_put_src()); NULL: the
+   * sink can't crop */
+  void (*put_src)(void *ctx, unsigned int image_id, unsigned int placement_id,
+                  int row, int col, int cols, int rows, int z, int sx, int sy,
+                  int sw, int sh);
+  /* 1 while put_src() crops (a link: once its host offered it); NULL:
+   * whenever put_src is there */
+  int (*put_src_ok)(void *ctx);
 } CTUI_GFX_SINK;
 
 /* sends the image calls to sink (NULL: back to the terminal). Set it
@@ -224,7 +233,10 @@ unsigned char *ctui_gfx_kitty_image_begin(CTUI_GFX_KITTY_IMAGE *img, int width,
  * ctui_gfx_kitty_display() (same row/col/cells/z meaning, same rule:
  * only from a gfx_render, batched until ctui_gfx_kitty_flush()). Never
  * compressed on the t=s path: the terminal reads raw pixels out of the
- * shm object. No-op without an open begin(). */
+ * shm object. No-op without an open begin(). cell_cols and cell_rows 0:
+ * the pixels sent and held, placed nowhere (kitty's a=t) -- shown by
+ * ctui_gfx_kitty_put() / _put_src() alone, which the caller makes again
+ * after it (kitty may drop an image's placements with its new pixels). */
 void ctui_gfx_kitty_image_commit(CTUI_GFX_KITTY_IMAGE *img, int row, int col,
                                  int cell_cols, int cell_rows, int z);
 
@@ -307,6 +319,19 @@ void ctui_gfx_kitty_animate(unsigned int image_id, int first_gap_ms);
 #define CTUI_GFX_PUT_SPILL 0x80000000u
 void ctui_gfx_kitty_put(unsigned int image_id, unsigned int placement_id,
                         int row, int col, int cols, int rows, int z);
+
+/* ctui_gfx_kitty_put() of the image's pixel rect sx, sy, sw x sh alone (its
+ * source rectangle: kitty's x y w h), scaled into cols x rows cells as
+ * put() scales the whole image -- a strip of a wide image shown where it's
+ * cut off, the rest never drawn. 0 once placed, -1 where nothing crops
+ * (ctui_gfx_kitty_put_src_ok(): nothing placed) or the arguments are
+ * unusable (sw, sh < 1, or the rect past 0) */
+int ctui_gfx_kitty_put_src(unsigned int image_id, unsigned int placement_id,
+                           int row, int col, int cols, int rows, int z, int sx,
+                           int sy, int sw, int sh);
+/* 1 when ctui_gfx_kitty_put_src() crops: kitty itself (CTUI_GFX_KITTY
+ * negotiated), or a sink that does (a link: once its host offered it) */
+int ctui_gfx_kitty_put_src_ok(void);
 
 /* takes placement placement_id of image_id away (the image stays) */
 void ctui_gfx_kitty_unput(unsigned int image_id, unsigned int placement_id);

@@ -33,7 +33,9 @@ enum {
   CTUI_LINK_G_RGBA,    /* CTUI_LINK_M_GFX + an fd: place_rgba */
   CTUI_LINK_G_PX,      /* CTUI_LINK_M_GFX + an fd: display_px */
   CTUI_LINK_G_WIPE,    /* CTUI_LINK_M_WIPE */
-  CTUI_LINK_G_PUT,     /* CTUI_LINK_M_GFX */
+  CTUI_LINK_G_PUT,     /* CTUI_LINK_M_GFX; x y w h a source rect of the
+                        * image (w 0: all of it), only to a host that sent
+                        * CROP_CAN (an older one draws the whole image) */
   CTUI_LINK_G_UNPUT,   /* CTUI_LINK_M_GFX */
   CTUI_LINK_G_FLUSH,   /* nothing */
   CTUI_LINK_CLUSTER,   /* CTUI_LINK_M_CLUSTER: a cluster cells will name,
@@ -78,6 +80,10 @@ enum {
   CTUI_LINK_LAYER_CAN,  /* nothing: the host draws scroll layers, its grids
                          * holding their spills (after its HELLO and every
                          * RESET, as SCROLL_CAN) */
+  CTUI_LINK_CROP_CAN,   /* nothing: the host crops a put to its x y w h
+                         * (ctui_gfx_kitty_put_src(); after its HELLO and
+                         * every RESET, as SCROLL_CAN, when what it draws
+                         * into crops) */
   /* either way: the app's own, bytes the link only carries */
   CTUI_LINK_APP = 64,
 };

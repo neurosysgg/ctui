@@ -58,6 +58,10 @@ static void offer(CTUI_LINK_HOST *h) {
   h->scroll_fine = h->scroll_acc = 0;
   ctui_link_send(h->fd, CTUI_LINK_SCROLL_CAN, NULL, 0, NULL, 0, -1);
   ctui_link_send(h->fd, CTUI_LINK_LAYER_CAN, NULL, 0, NULL, 0, -1);
+  const CTUI_GFX_SINK *g = h->s.gfx;
+  if (g && g->put_src && (!g->put_src_ok || g->put_src_ok(h->s.gfx_ctx))) {
+    ctui_link_send(h->fd, CTUI_LINK_CROP_CAN, NULL, 0, NULL, 0, -1);
+  }
 }
 
 CTUI_LINK_HOST *ctui_link_host_adopt(int fd,
@@ -357,7 +361,13 @@ static int gfx(CTUI_LINK_HOST *h, uint32_t type, const char *body, size_t n,
     break;
   }
   case CTUI_LINK_G_PUT:
-    s->put(c, g.id, g.id2, g.row, g.col, g.cols, g.rows, g.z);
+    /* a source rect only from an app told CROP_CAN, so s crops */
+    if (g.w > 0 && g.h > 0 && s->put_src) {
+      s->put_src(c, g.id, g.id2, g.row, g.col, g.cols, g.rows, g.z, g.x, g.y,
+                 g.w, g.h);
+    } else {
+      s->put(c, g.id, g.id2, g.row, g.col, g.cols, g.rows, g.z);
+    }
     break;
   case CTUI_LINK_G_UNPUT:
     s->unput(c, g.id, g.id2);

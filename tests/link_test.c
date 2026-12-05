@@ -88,6 +88,13 @@ static void t_put(void *ctx, unsigned id, unsigned pid, int row, int col, int c,
   put_id = id;
   put_pid = pid;
 }
+static int n_crops, crop_rect[4];
+static void t_put_src(void *ctx, unsigned id, unsigned pid, int row, int col,
+                      int c, int r, int z, int sx, int sy, int sw, int sh) {
+  t_put(ctx, id, pid, row, col, c, r, z);
+  n_crops++;
+  crop_rect[0] = sx, crop_rect[1] = sy, crop_rect[2] = sw, crop_rect[3] = sh;
+}
 static void t_unput(void *ctx, unsigned id, unsigned pid) {
   (void)ctx, (void)id, (void)pid;
   unputs++;
@@ -109,6 +116,22 @@ static const CTUI_GFX_SINK k_tgfx = {
     .put = t_put,
     .unput = t_unput,
     .flush = t_flush,
+};
+/* the same, cropping: a host that offers CROP_CAN */
+static const CTUI_GFX_SINK k_tgfx_crop = {
+    .display = t_display,
+    .image_begin = t_begin,
+    .image_commit = t_commit,
+    .image_free = t_free,
+    .delete = t_delete,
+    .place_file = t_file,
+    .place_rgba = t_rgba,
+    .display_px = t_px,
+    .wipe = t_wipe,
+    .put = t_put,
+    .unput = t_unput,
+    .flush = t_flush,
+    .put_src = t_put_src,
 };
 
 static uint32_t def_fg, def_bg;
@@ -237,6 +260,11 @@ int main(void) {
   CTUI_EVENT ev;
   CTUI_EVENTTYPE t = app_step(&ev);
   CTUI_TEST_ASSERT(t == CTUI_TICK_EVENT, "the ack taken, no event for it");
+  CTUI_TEST_ASSERT(
+      !ctui_gfx_kitty_put_src_ok() &&
+          ctui_gfx_kitty_put_src(77, 9, 1, 1, 2, 1, -1, 0, 0, 18, 18) == -1,
+      "a host drawing into what doesn't crop offers no CROP_CAN: "
+      "a put with a source rect refused, nothing sent");
   CTUI_TEST_ASSERT(ctui_link_host_read(h) == 0 && frames == 2 &&
                        got_text(1, "one") && got_text(2, "two") &&
                        got_text(0, "hello"),
@@ -598,7 +626,9 @@ int main(void) {
   rgba_id = files = n_puts = unputs = 0;
   def_fg = def_bg = 0;
   shape[0] = '\0';
-  h = ctui_link_host_adopt(kept, &sinks);
+  CTUI_LINK_HOST_SINKS crop_sinks = sinks;
+  crop_sinks.gfx = &k_tgfx_crop;
+  h = ctui_link_host_adopt(kept, &crop_sinks);
   CTUI_TEST_ASSERT(h && ctui_link_host_reset(h) == 0 &&
                        ctui_link_host_grid(h, 6, 30, 9, 18) == 0,
                    "a new host on the same socket: reset, a grid");
@@ -625,6 +655,20 @@ int main(void) {
                        !strcmp(shape, "grab"),
                    "the default colours and the pointer again (%s)", shape);
   app_step(&ev);
+  n_puts = n_crops = 0;
+  int cr = ctui_gfx_kitty_put_src(77, 9, 1, 1, 2, 1, -1, 18, 0, 18, 18);
+  ctui_gfx_kitty_put(77, 10, 2, 1, 2, 1, -1);
+  CTUI_TEST_ASSERT(ctui_gfx_kitty_put_src_ok() && cr == 0 &&
+                       ctui_link_host_read(h) == 0 && n_crops == 1 &&
+                       n_puts == 2 && crop_rect[0] == 18 &&
+                       crop_rect[2] == 18 && crop_rect[3] == 18,
+                   "a host that crops says CROP_CAN: a put with a source rect "
+                   "arrives as put_src (%d crops of %d puts), a plain put as "
+                   "put",
+                   n_crops, n_puts);
+  ctui_gfx_kitty_unput(77, 9);
+  ctui_gfx_kitty_unput(77, 10);
+  ctui_link_host_read(h);
   ctui_screen_puts(s, 4, 0, "back", 7, 0);
   ctui_screen_flush(s);
   CTUI_TEST_ASSERT(ctui_link_host_read(h) == 0 && got_text(4, "back"),
