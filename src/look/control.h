@@ -183,6 +183,11 @@ typedef struct {
    * the samples are */
   const uint32_t *map;
   int map_w, map_h;
+  /* the map's contents named by its caller (0: none): the picture's key
+   * takes it instead of every colour, and the map squeezed into the
+   * trough is kept for it, so a thumb moved over the same map repaints
+   * without reading it again. Another map, another key */
+  uint64_t map_key;
 } CTUI_LOOK_CONTROL;
 
 #define CTUI_LOOK_CTL_TINT 0x1000000u

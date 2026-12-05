@@ -264,6 +264,7 @@ void ctui_look_control_snap(CTUI_LOOK_CONTROL *c, const CTUI_LOOK *l, int w,
       c->map_h <= 0) {
     c->map = NULL;
     c->map_w = c->map_h = 0;
+    c->map_key = 0;
   }
   if (!(c->flags & CTUI_LOOK_CTL_MOD_AT)) {
     c->mod_at = 0;
@@ -349,7 +350,10 @@ uint64_t ctui_look_control_key(const CTUI_LOOK_CONTROL *c, const CTUI_LOOK *l,
   if (s.map) {
     k = (k ^ ((uint64_t)(uint32_t)s.map_w << 32 | (uint32_t)s.map_h)) *
         0x100000001b3u;
-    for (int i = 0; i < s.map_w * s.map_h; i++) {
+    if (s.map_key) {
+      k = (k ^ s.map_key) * 0x100000001b3u;
+    }
+    for (int i = 0; !s.map_key && i < s.map_w * s.map_h; i++) {
       const uint32_t v = s.map[i] & CTUI_LOOK_CTL_TINT ? s.map[i] : 0;
       k = (k ^ v) * 0x100000001b3u;
     }
@@ -1309,6 +1313,54 @@ static const uint32_t *map_at(const CTUI_LOOK_CONTROL *c, int x0, int x1,
   return NULL;
 }
 
+/* maps squeezed into troughs, by their callers' keys (map_key): the
+ * colour each pixel shows (0: none), so a thumb moved over the same map
+ * doesn't read it again -- a few, a view's two scrollbars taking turns */
+#define SQUEEZED 4
+static struct {
+  uint64_t key;
+  int iw, ih, mw, mh;
+  unsigned used;
+  uint32_t *px;
+} squeezed[SQUEEZED];
+static unsigned squeeze_clock;
+
+/* c's map squeezed into iw x ih (NULL: no key, or no memory) */
+static const uint32_t *squeeze(const CTUI_LOOK_CONTROL *c, int iw, int ih) {
+  if (!c->map_key || iw <= 0 || ih <= 0) {
+    return NULL;
+  }
+  int at = 0;
+  for (int i = 0; i < SQUEEZED; i++) {
+    if (squeezed[i].px && squeezed[i].key == c->map_key &&
+        squeezed[i].iw == iw && squeezed[i].ih == ih &&
+        squeezed[i].mw == c->map_w && squeezed[i].mh == c->map_h) {
+      squeezed[i].used = ++squeeze_clock;
+      return squeezed[i].px;
+    }
+    at = squeezed[i].used < squeezed[at].used ? i : at;
+  }
+  uint32_t *px = realloc(squeezed[at].px, (size_t)iw * (size_t)ih * 4);
+  if (!px) {
+    return NULL;
+  }
+  for (int y = 0; y < ih; y++) {
+    for (int x = 0; x < iw; x++) {
+      const uint32_t *v = map_at(c, x * c->map_w / iw, (x + 1) * c->map_w / iw,
+                                 y * c->map_h / ih, (y + 1) * c->map_h / ih);
+      px[(size_t)y * (size_t)iw + (size_t)x] = v ? *v | CTUI_LOOK_CTL_TINT : 0;
+    }
+  }
+  squeezed[at].px = px;
+  squeezed[at].key = c->map_key;
+  squeezed[at].iw = iw;
+  squeezed[at].ih = ih;
+  squeezed[at].mw = c->map_w;
+  squeezed[at].mh = c->map_h;
+  squeezed[at].used = ++squeeze_clock;
+  return px;
+}
+
 /* a scrollbar over a miniature (an overview): a sunken trough holding
  * the map, dimmed outside the thumb, the thumb an outline round what
  * shows */
@@ -1319,10 +1371,17 @@ static void paint_overview(CTUI_LOOK_CANVAS *cv, const CTUI_LOOK_CONTROL *c,
                       role(l, CTUI_LOOK_GROOVE));
   const unsigned char *bg = role(l, CTUI_LOOK_GROOVE);
   int iw = w - 2 * e, ih = h - 2 * e;
+  const uint32_t *sq = squeeze(c, iw, ih);
   for (int y = 0; y < ih; y++) {
     for (int x = 0; x < iw; x++) {
-      const uint32_t *v = map_at(c, x * c->map_w / iw, (x + 1) * c->map_w / iw,
-                                 y * c->map_h / ih, (y + 1) * c->map_h / ih);
+      const uint32_t *v;
+      if (sq) {
+        const uint32_t *q = &sq[(size_t)y * (size_t)iw + (size_t)x];
+        v = *q ? q : NULL;
+      } else {
+        v = map_at(c, x * c->map_w / iw, (x + 1) * c->map_w / iw,
+                   y * c->map_h / ih, (y + 1) * c->map_h / ih);
+      }
       const int along = (vertical ? y : x) + e;
       const int in = along >= pos && along < pos + tl;
       if (!v && in) {

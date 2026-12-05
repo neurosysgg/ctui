@@ -740,9 +740,46 @@ static void test_scroll_map(void) {
   CTUI_TEST_ASSERT(ctui_look_control_key(&c, &l, 40, 10) ==
                        ctui_look_control_key(&plain, &l, 40, 10),
                    "no map: the plain scrollbar's key");
-  c = (CTUI_LOOK_CONTROL){.kind = CTUI_LOOK_CTL_KNOB, .map = map, .map_w = 4};
+  /* a map named by its caller: its key for the colours, the same pixels
+   * from the map kept, a thumb moved over it, another map under another */
+  static uint32_t wide[64 * 3];
+  for (int i = 0; i < 64 * 3; i++) {
+    wide[i] = i % 5 ? CTUI_LOOK_CTL_TINT | (uint32_t)(i * 2654435761u >> 8) : 0;
+  }
+  static unsigned char hashed[200 * 12 * 4];
+  CTUI_LOOK_CONTROL m = {.kind = CTUI_LOOK_CTL_SCROLL,
+                         .max = 64,
+                         .span = 16,
+                         .map = wide,
+                         .map_w = 64,
+                         .map_h = 3};
+  CTUI_LOOK_CONTROL named = m;
+  named.map_key = 0x1234;
+  CTUI_TEST_ASSERT(ctui_look_control_key(&named, &l, 200, 12) !=
+                       ctui_look_control_key(&m, &l, 200, 12),
+                   "a named map: its key, not its colours, in the picture's");
+  unsigned same = 0;
+  for (int v = 0; v <= 48; v += 12) {
+    m.value = named.value = v;
+    ctui_look_control_paint(&m, &l, hashed, 200, 12);
+    paint(named, &l, 200, 12);
+    same += !memcmp(hashed, g_buf, sizeof hashed);
+  }
+  CTUI_TEST_ASSERT(same == 5,
+                   "... the same pixels as the map read each time, the thumb "
+                   "at five places over the one kept (%u of 5)",
+                   same);
+  wide[1] = CTUI_LOOK_CTL_TINT | 0x00ff00u;
+  m.value = named.value = 0;
+  named.map_key = 0x5678;
+  ctui_look_control_paint(&m, &l, hashed, 200, 12);
+  paint(named, &l, 200, 12);
+  CTUI_TEST_ASSERT(!memcmp(hashed, g_buf, sizeof hashed),
+                   "... another map under another key: it read again");
+  c = (CTUI_LOOK_CONTROL){
+      .kind = CTUI_LOOK_CTL_KNOB, .map = map, .map_w = 4, .map_key = 9};
   ctui_look_control_snap(&c, &l, 40, 10);
-  CTUI_TEST_ASSERT(!c.map && !c.map_w, "another kind drops it");
+  CTUI_TEST_ASSERT(!c.map && !c.map_w && !c.map_key, "another kind drops it");
 }
 
 static void test_field(void) {
