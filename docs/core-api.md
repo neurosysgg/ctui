@@ -399,8 +399,10 @@ addEventListener()-style: widgets register interest in one
   `row/col`, `mods`, and `px/py` (the pixel in the window after
   `ctui_mouse_pixels_enable()`, else -1), and for `CTUI_MOUSE_SCROLL`
   (after `ctui_mouse_scroll_fine()`) `scroll_x/scroll_y`, the amount in
-  120ths of a click (`CTUI_SCROLL_CLICK`, + = down/right).
-  `ctui_scroll_clicks(&acc, v120)` turns those back into whole clicks
+  120ths of a click (`CTUI_SCROLL_CLICK`, + = down/right); a terminal's
+  horizontal wheel (SGR 66/67: a tilt) comes as one of those too, a click
+  left or right, and nothing without fine scroll (there's no whole-click
+  event across). `ctui_scroll_clicks(&acc, v120)` turns those back into whole clicks
   (or lines: one per 40 is 3 a click), keeping the rest;
   `ctui_scroll_lines(&acc, m, per_click)` takes any mouse event and gives
   its steps (a terminal's click: per_click, a fine scroll: its share, 0

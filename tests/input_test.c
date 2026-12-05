@@ -365,6 +365,28 @@ static void test_mouse(void) {
   CTUI_TEST_ASSERT(md && md->action == CTUI_MOUSE_SCROLL_DOWN,
                    "button code 65 is wheel down");
 
+  feed("\x1b[<66;1;1M");
+  md = next_mouse(&ev);
+  CTUI_TEST_ASSERT(!md, "66 (wheel left) is nothing to an app that didn't "
+                        "ask for fine scroll");
+  ctui_mouse_scroll_fine();
+  feed("\x1b[<66;1;1M");
+  md = next_mouse(&ev);
+  CTUI_TEST_ASSERT(md && md->action == CTUI_MOUSE_SCROLL &&
+                       md->scroll_x == -CTUI_SCROLL_CLICK && md->scroll_y == 0,
+                   "asked: 66 a click left as a CTUI_MOUSE_SCROLL");
+  feed("\x1b[<71;1;1M");
+  md = next_mouse(&ev);
+  CTUI_TEST_ASSERT(md && md->action == CTUI_MOUSE_SCROLL &&
+                       md->scroll_x == CTUI_SCROLL_CLICK &&
+                       md->mods == CTUI_MOD_SHIFT,
+                   "67 + 4 (shift): a click right, shift held");
+  feed("\x1b[<64;1;1M");
+  md = next_mouse(&ev);
+  CTUI_TEST_ASSERT(md && md->action == CTUI_MOUSE_SCROLL_UP &&
+                       md->scroll_x == 0,
+                   "64 still wheel up, as a whole click, nothing across");
+
   feed("\x1b[<51;3;3M");
   md = next_mouse(&ev);
   CTUI_TEST_ASSERT(md && md->action == CTUI_MOUSE_MOTION &&

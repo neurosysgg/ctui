@@ -357,6 +357,12 @@ terminal resize.
   past a page, a terminal), vk_test (placements 7 px up with their
   layer, clipped at its top, a spill one in its bottom pixels, the row
   below's own left alone).
+- [x] **A terminal's tilt: SGR 66/67 as a sideways fine scroll**
+  (2026-12-05, for ctui-daw's tilt in kitty). input.c dropped the
+  horizontal wheel's reports; an app that asked for fine scroll now gets
+  them as a `CTUI_MOUSE_SCROLL` of -/+120 in `scroll_x` (mods kept),
+  everyone else nothing, as before. tests: input_test (66 ignored, then
+  asked: 66 left, 67 + shift right, 64 still a whole click up).
 
 - [x] **kitty's feature query: `CTUI_KITTY_GFX.e`** (2026-12-03, kitty
   0.51.1's "kitty as the spec" pass). kitty 0.50 added the graphics key

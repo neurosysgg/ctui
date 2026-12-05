@@ -190,12 +190,21 @@ static int resolve_mouse(CTUI_EVENT *ev, CTUI_KEYPRESS_EVENT_DATA *kp,
     /* kitty's leave report (pixel mode only): nothing to act on */
     return resolve_key(ev, kp, CTUI_KEY_NONE, 0, 0);
   }
+  md->scroll_x = md->scroll_y = 0;
   if (b & 64) {
-    /* 66/67 are horizontal wheel -- no action for those yet */
-    if (btn != 0 && btn != 1) {
-      return resolve_key(ev, kp, CTUI_KEY_NONE, 0, 0);
+    /* 66/67 are the horizontal wheel (a tilt, a touchpad sideways): a
+     * click left or right as a CTUI_MOUSE_SCROLL for an app that asked
+     * (ctui_mouse_scroll_fine()), else nothing -- there's no whole-click
+     * event across */
+    if (btn == 2 || btn == 3) {
+      if (!ctui_g_scroll_fine) {
+        return resolve_key(ev, kp, CTUI_KEY_NONE, 0, 0);
+      }
+      md->action = CTUI_MOUSE_SCROLL;
+      md->scroll_x = btn == 2 ? -CTUI_SCROLL_CLICK : CTUI_SCROLL_CLICK;
+    } else {
+      md->action = btn == 0 ? CTUI_MOUSE_SCROLL_UP : CTUI_MOUSE_SCROLL_DOWN;
     }
-    md->action = btn == 0 ? CTUI_MOUSE_SCROLL_UP : CTUI_MOUSE_SCROLL_DOWN;
     md->button = -1;
   } else if (b & 32) {
     md->action = CTUI_MOUSE_MOTION;
