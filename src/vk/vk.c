@@ -35,7 +35,7 @@ typedef struct {
 
 typedef struct {
   uint32_t surf_w, surf_h, gw, gh, cols, rows, words, def_fg, def_bg, nplace,
-      ntab, pad_x, pad_y, def_a;
+      ntab, pad_x, pad_y, def_a, nlayer;
 } PUSH;
 
 /* the shader's bindings: tiles, cells, atlas, surface, placements, the
@@ -169,7 +169,12 @@ struct CTUI_VK {
   /* what the font lacks is asked of this, when set */
   CTUI_VK_GLYPH_FN glyph_fn;
   void *glyph_ctx;
-  uint32_t *rec;         /* the cells as on the card, cols * rows * WORDS */
+  /* the cells as on the card, WORDS each: cols * rows, CTUI_LAYERS spills
+   * of CTUI_SPILL(rows, cols), then a layer table's cell per layer
+   * (row | col << 16, rows | cols << 16, dx | dy << 16, 0); nrec in all */
+  uint32_t *rec;
+  size_t nrec;
+  unsigned nlayer;       /* the layers in the table up to the last used */
   unsigned char *dirty;  /* a cell changed since the last record */
   unsigned char *tdirty; /* a tile to paint */
   /* per swapchain image and tile row, the span of tiles it's behind on:
@@ -721,8 +726,12 @@ int ctui_vk_resize(CTUI_VK *vk, unsigned w, unsigned h, int scale120,
   vk->rows = (h - p[0] - p[2]) / vk->gh;
   vk->tx = (w + CTUI_VK_TILE - 1) / CTUI_VK_TILE;
   vk->ty = (h + CTUI_VK_TILE - 1) / CTUI_VK_TILE;
-  size_t ncells = (size_t)vk->cols * vk->rows, ntiles = (size_t)vk->tx * vk->ty;
+  size_t ncells = (size_t)vk->cols * vk->rows +
+                  CTUI_LAYERS * (CTUI_SPILL(vk->rows, vk->cols) + 1),
+         ntiles = (size_t)vk->tx * vk->ty;
   size_t cell_bytes = ncells * CTUI_VK_CELL_WORDS * 4u;
+  vk->nrec = ncells;
+  vk->nlayer = 0;
   size_t atlas_bytes = (size_t)vk->slots_cap * vk->slot_words * 4u;
   vk->rec = malloc(cell_bytes ? cell_bytes : 4);
   vk->dirty = calloc(ncells ? ncells : 1, 1);
@@ -749,6 +758,8 @@ int ctui_vk_resize(CTUI_VK *vk, unsigned w, unsigned h, int scale120,
     r[0] = ' ' | (CTUI_VK_FG_DEFAULT | CTUI_VK_BG_DEFAULT) << 16;
     r[1] = r[2] = r[3] = 0;
   }
+  memset(vk->rec + (ncells - CTUI_LAYERS) * CTUI_VK_CELL_WORDS, 0,
+         CTUI_LAYERS * CTUI_VK_CELL_WORDS * 4u);
   memset(vk->dirty, 1, ncells);
   all_tiles(vk);
   for (unsigned i = 0; i < CTUI_VK_IMAGES * vk->ty; i++) {
@@ -1290,6 +1301,83 @@ static void placeholder_at(uint32_t *w, const uint32_t *left) {
   w[0] = (w[0] & 0xff000000u) | (col & 0xffffu) | (row & 0xffu) << 16;
 }
 
+static uint32_t *layer_at(const CTUI_VK *vk, unsigned i);
+static void mark_layer(CTUI_VK *vk, const uint32_t *l);
+static void mark_cell(CTUI_VK *vk, unsigned r, unsigned c);
+
+/* cell into rec's cell k, resolved from the one left of it (left: its
+ * words, NULL at a row's start): 1 when that changed it */
+static int take_cell(CTUI_VK *vk, const CTUI_CELL *cell, size_t k,
+                     const uint32_t *left) {
+  uint32_t w[CTUI_VK_CELL_WORDS];
+  ctui_vk_cell(vk, cell, w);
+  if (w[0] >> 16 & CTUI_VK_PLACEHOLDER) {
+    placeholder_at(w, left);
+  } else if (cell->ch == CTUI_CELL_CONT) {
+    ctui_vk_cont(w, left);
+  }
+  uint32_t *have = vk->rec + k * CTUI_VK_CELL_WORDS;
+  if (!memcmp(w, have, sizeof w)) {
+    return 0;
+  }
+  memcpy(have, w, sizeof w);
+  vk->dirty[k] = 1;
+  return 1;
+}
+
+/* the screen's layers into the table: a changed one's old and new rects
+ * painted again */
+static void take_layers(CTUI_VK *vk, const CTUI_SCREEN *s) {
+  unsigned n = 0;
+  for (unsigned i = 0; i < CTUI_LAYERS; i++) {
+    const CTUI_LAYER *l = &s->layer[i];
+    uint32_t w[CTUI_VK_CELL_WORDS] = {0};
+    if (l->rows && (unsigned)l->row + l->rows <= vk->rows &&
+        (unsigned)l->col + l->cols <= vk->cols) {
+      unsigned dx = l->dx < vk->gw ? l->dx : vk->gw - 1;
+      unsigned dy = l->dy < vk->gh ? l->dy : vk->gh - 1;
+      w[0] = l->row | (uint32_t)l->col << 16;
+      w[1] = l->rows | (uint32_t)l->cols << 16;
+      w[2] = dx | dy << 16;
+      n = i + 1;
+    }
+    uint32_t *have = layer_at(vk, i);
+    if (memcmp(w, have, sizeof w)) {
+      mark_layer(vk, have);
+      memcpy(have, w, sizeof w);
+      mark_layer(vk, have);
+      vk->dirty[vk->nrec - CTUI_LAYERS + i] = 1;
+    }
+  }
+  vk->nlayer = n;
+}
+
+/* the layers' spills: the row below (the corner last), the column right */
+static void take_spills(CTUI_VK *vk, const CTUI_SCREEN *s) {
+  size_t base = (size_t)vk->rows * vk->cols, stride = CTUI_SPILL(vk->rows, vk->cols);
+  for (unsigned i = 0; i < vk->nlayer; i++) {
+    const uint32_t *l = layer_at(vk, i);
+    unsigned lr = l[0] & 0xffffu, lc = l[0] >> 16;
+    unsigned rows = l[1] & 0xffffu, cols = l[1] >> 16;
+    if (!rows) {
+      continue;
+    }
+    size_t at = base + i * stride;
+    int changed = 0;
+    for (unsigned j = 0; j < cols + 1 + rows; j++) {
+      const uint32_t *left =
+          j == 0 ? NULL
+          : j <= cols ? vk->rec + (at + j - 1) * CTUI_VK_CELL_WORDS
+                      : vk->rec + ((size_t)(lr + j - cols - 1) * vk->cols + lc +
+                                   cols - 1) * CTUI_VK_CELL_WORDS;
+      changed |= take_cell(vk, &s->cells[at + j], at + j, left);
+    }
+    if (changed) {
+      mark_layer(vk, l);
+    }
+  }
+}
+
 static int vk_frame(void *ctx, const CTUI_SCREEN *s) {
   CTUI_VK *vk = ctx;
   if (!vk->sized) {
@@ -1297,11 +1385,16 @@ static int vk_frame(void *ctx, const CTUI_SCREEN *s) {
   }
   unsigned rows = (unsigned)s->rows < vk->rows ? (unsigned)s->rows : vk->rows;
   unsigned cols = (unsigned)s->cols < vk->cols ? (unsigned)s->cols : vk->cols;
-  if ((unsigned)s->rows != vk->rows || (unsigned)s->cols != vk->cols) {
+  int same = (unsigned)s->rows == vk->rows && (unsigned)s->cols == vk->cols;
+  if (!same) {
     ctui_logf(E_WRN,
               "[CTUI:VK] - a %dx%d frame on a %ux%u grid: the overlap "
-              "painted @ tick %d\n",
+              "painted, no layers @ tick %d\n",
               s->cols, s->rows, vk->cols, vk->rows, ctui_tick_advance());
+    static const CTUI_SCREEN none;
+    take_layers(vk, &none);
+  } else {
+    take_layers(vk, s);
   }
   unsigned changed = 0;
   for (unsigned r = 0; r < rows; r++) {
@@ -1320,30 +1413,18 @@ static int vk_frame(void *ctx, const CTUI_SCREEN *s) {
         continue;
       }
       size_t k = (size_t)r * vk->cols + c;
-      uint32_t w[CTUI_VK_CELL_WORDS];
-      ctui_vk_cell(vk, cell, w);
-      if (w[0] >> 16 & CTUI_VK_PLACEHOLDER) {
-        placeholder_at(w, c ? vk->rec + (k - 1) * CTUI_VK_CELL_WORDS : NULL);
-        chain = 1;
-      } else if (cell->ch == CTUI_CELL_CONT) {
-        ctui_vk_cont(w, c ? vk->rec + (k - 1) * CTUI_VK_CELL_WORDS : NULL);
-      }
+      chain = cell->ch == CTUI_GFX_KITTY_PLACEHOLDER;
       lead = 1;
-      uint32_t *have = vk->rec + k * CTUI_VK_CELL_WORDS;
-      if (!memcmp(w, have, sizeof w)) {
+      if (!take_cell(vk, cell, k,
+                     c ? vk->rec + (k - 1) * CTUI_VK_CELL_WORDS : NULL)) {
         continue;
       }
-      memcpy(have, w, sizeof w);
-      vk->dirty[k] = 1;
-      unsigned x0 = (vk->px0 + c * vk->gw) / CTUI_VK_TILE,
-               x1 = (vk->px0 + (c + 1) * vk->gw - 1) / CTUI_VK_TILE,
-               y0 = (vk->py0 + r * vk->gh) / CTUI_VK_TILE,
-               y1 = (vk->py0 + (r + 1) * vk->gh - 1) / CTUI_VK_TILE;
-      for (unsigned y = y0; y <= y1; y++) {
-        memset(vk->tdirty + (size_t)y * vk->tx + x0, 1, x1 - x0 + 1);
-      }
+      mark_cell(vk, r, c);
       changed++;
     }
+  }
+  if (same) {
+    take_spills(vk, s);
   }
   ctui_logf(E_DBG, "[CTUI:VK] - frame: %u cells changed @ tick %d\n", changed,
             ctui_tick_advance());
@@ -1413,6 +1494,45 @@ static void mark_rect(CTUI_VK *vk, long x, long y, long w, long h) {
   }
 }
 
+/* layer i's entry in the table at the end of rec */
+static uint32_t *layer_at(const CTUI_VK *vk, unsigned i) {
+  return vk->rec + (vk->nrec - CTUI_LAYERS + i) * CTUI_VK_CELL_WORDS;
+}
+
+/* the tiles under a layer's rect (its table entry) */
+static void mark_layer(CTUI_VK *vk, const uint32_t *l) {
+  unsigned rows = l[1] & 0xffffu, cols = l[1] >> 16;
+  if (rows) {
+    mark_rect(vk, (long)vk->px0 + (long)(l[0] >> 16) * vk->gw,
+              (long)vk->py0 + (long)(l[0] & 0xffffu) * vk->gh,
+              (long)cols * vk->gw, (long)rows * vk->gh);
+  }
+}
+
+/* the tiles where cell (r, c) shows: in a layer drawn up or left by an
+ * offset, partly on the row above and the column left too */
+static void mark_cell(CTUI_VK *vk, unsigned r, unsigned c) {
+  long x = (long)vk->px0 + (long)c * vk->gw, y = (long)vk->py0 + (long)r * vk->gh;
+  long w = vk->gw, h = vk->gh;
+  for (unsigned i = 0; i < vk->nlayer; i++) {
+    const uint32_t *l = layer_at(vk, i);
+    unsigned lr = l[0] & 0xffffu, lc = l[0] >> 16;
+    unsigned rows = l[1] & 0xffffu, cols = l[1] >> 16;
+    if (rows && r >= lr && r < lr + rows && c >= lc && c < lc + cols) {
+      if ((l[2] >> 16) && r > lr) {
+        y -= vk->gh;
+        h += vk->gh;
+      }
+      if ((l[2] & 0xffffu) && c > lc) {
+        x -= vk->gw;
+        w += vk->gw;
+      }
+      break;
+    }
+  }
+  mark_rect(vk, x, y, w, h);
+}
+
 /* where a placement shows, in the surface's pixels */
 static void plc_rect(const CTUI_VK *vk, const PLC *p, long r[4]) {
   r[0] = (long)vk->px0 + (long)p->col * vk->gw;
@@ -1444,11 +1564,15 @@ static void mark_id(CTUI_VK *vk, unsigned id) {
     return;
   }
   size_t ncells = (size_t)vk->cols * vk->rows;
-  for (size_t k = 0; k < ncells; k++) {
+  for (size_t k = 0; k < vk->nrec - CTUI_LAYERS; k++) {
     const uint32_t *w = vk->rec + k * CTUI_VK_CELL_WORDS;
     if ((w[0] >> 16 & CTUI_VK_PLACEHOLDER) && w[1] == id) {
-      mark_rect(vk, (long)vk->px0 + (long)(k % vk->cols) * vk->gw,
-                (long)vk->py0 + (long)(k / vk->cols) * vk->gh, vk->gw, vk->gh);
+      if (k < ncells) {
+        mark_cell(vk, (unsigned)(k / vk->cols), (unsigned)(k % vk->cols));
+      } else {
+        mark_layer(vk, layer_at(vk, (unsigned)((k - ncells) /
+                                               CTUI_SPILL(vk->rows, vk->cols))));
+      }
     }
   }
 }
@@ -1576,7 +1700,7 @@ static unsigned record(CTUI_VK *vk, VkCommandBuffer cmd, int img, int fresh) {
       img < 0) {
     return 0;
   }
-  size_t ncells = (size_t)vk->cols * vk->rows;
+  size_t ncells = vk->nrec;
   const size_t cw = CTUI_VK_CELL_WORDS;
   unsigned next = (vk->slot + 1) % CTUI_VK_SLOTS;
   size_t need = ((size_t)vk->tx * vk->ty + glyph_words + ncells * cw +
@@ -1753,7 +1877,7 @@ static unsigned record(CTUI_VK *vk, VkCommandBuffer cmd, int img, int fresh) {
               vk->gh,     vk->cols,   vk->rows,
               (uint32_t)vk->words, vk->def_fg, vk->def_bg,
               vk->shown,  vk->tabbed, vk->px0,
-              vk->py0,    vk->def_a};
+              vk->py0,    vk->def_a,  vk->nlayer};
     VkPipelineLayout lay = img >= 0 ? vk->dlayout : vk->layout;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
                       img >= 0 ? vk->dpipe : vk->pipe);

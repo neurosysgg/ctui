@@ -49,6 +49,13 @@ enum {
   CTUI_LINK_SCROLL_WANT, /* nothing: the app takes CTUI_MOUSE_SCROLL
                           * (ctui_mouse_scroll_fine()); only to a host that
                           * sent SCROLL_CAN */
+  CTUI_LINK_LAYERS,      /* CTUI_LINK_M_LAYERS: the screen's scroll layers
+                          * (core/screen.h), right before the FRAME they
+                          * go with (taken with it); only to a host that
+                          * sent LAYER_CAN. Their spills' cells are in the
+                          * grid after its own, a FRAME's runs past its
+                          * last row naming them: row rows + i is layer
+                          * i's spill, CTUI_SPILL() cells */
   /* host -> app */
   CTUI_LINK_GRID = 32, /* CTUI_LINK_M_GRID + an fd: the cells */
   CTUI_LINK_ACK,       /* nothing: the frame in flight was taken */
@@ -68,6 +75,9 @@ enum {
                          * wants them says SCROLL_WANT, every other one gets
                          * them as whole-click SCROLL_UP/DOWN (an older
                          * app logs the type it doesn't know) */
+  CTUI_LINK_LAYER_CAN,  /* nothing: the host draws scroll layers, its grids
+                         * holding their spills (after its HELLO and every
+                         * RESET, as SCROLL_CAN) */
   /* either way: the app's own, bytes the link only carries */
   CTUI_LINK_APP = 64,
 };
@@ -92,6 +102,15 @@ typedef struct {
 typedef struct {
   uint32_t fg, bg;
 } CTUI_LINK_M_DEFAULT;
+
+typedef struct {
+  uint32_t gen;
+  CTUI_LAYER layer[CTUI_LAYERS];
+} CTUI_LINK_M_LAYERS;
+
+/* the largest grid a link makes: its spills' runs' rows and columns
+ * still fit their u16s */
+#define CTUI_LINK_SIDES_MAX (0xffffu - CTUI_LAYERS - 1u)
 
 /* the app's interned cluster (its CTUI_CELL_CLUSTER index) by its
  * codepoints: the host interns them in its own table */

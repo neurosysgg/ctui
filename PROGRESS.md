@@ -276,6 +276,44 @@ terminal resize.
   these. tests: event_test (lines per 40, a terminal's click, a press),
   table_test (a fine scroll up of 40: a row), textview_test (30 + 30: a
   row).
+- [x] **Scroll layers: a rect drawn up and left by pixels** (2026-12-05,
+  ctui-wm's notes/mouse.md s3: a cell grid moves by whole rows, our own
+  renderer needn't). `ctui_screen_layer(s, i, row, col, rows, cols)` makes
+  slot i (`CTUI_LAYERS` 8) a scroll layer, `ctui_screen_layer_offset()`
+  draws its content dx, dy pixels up and left (held below a cell,
+  `ctui_cell_px()`), `ctui_screen_layer_cell()` is its content's cell
+  (r, c): the screen's own in the rect, a *spill* on its row below
+  (cols + 1, the corner last) and column right -- what comes into view as
+  it moves. The spills live in the screen's cells after its grid
+  (`ctui_screen_ncells()`, `CTUI_SPILL()`), so the sink's diff, the link's
+  shared grid and the card's cell buffer all just grew. A terminal flush
+  ignores layers, spills and offsets (whole rows, nothing lost); a sink
+  gets a frame when only a layer moved. src/vk/: the layer table rides in
+  the cell buffer after the spills (a cell's 4 words a layer: no new
+  binding), `cells.comp` maps a pixel in a rect through its offset into
+  the grid or the spill, a push constant counts the layers; a changed
+  layer repaints its old and new rects, a cell in an offset layer marks
+  the row above and the column left too. The link: the host offers
+  `CTUI_LINK_LAYER_CAN` with SCROLL_CAN, makes its grids with the spills
+  (an app maps them only when the memfd holds them: an older host's
+  doesn't), and an app that was offered sends `CTUI_LINK_LAYERS` before
+  the FRAME it goes with (taken with it), the spills' runs as rows past
+  the grid's last; an offset alone is a frame of one empty run. Grids are
+  held to rows + cols < `CTUI_LINK_SIDES_MAX` so a spill's run fits its
+  u16s. Measured with the new `make vkbench` on an RTX 3070 Ti: a
+  full-screen layer gliding a pixel a frame costs the card 0.16 ms a
+  frame at 2560x1440 (0.15 ms with no layer, every tile painted) and
+  0.34 ms at 3840x2160, the CPU 0.06-0.08 ms (median; 0.11-0.13 ms p95,
+  the row-crossing frames) against 0.43-0.49 ms for a whole-row scroll
+  every frame -- so no "rows moved" copy on the card: re-sending the cells
+  once a row is cheap. Pixel placements don't move with a layer yet
+  (placeholder cells do). tests: screen_test (a terminal writes nothing
+  for them, a resize drops them, an offset alone a sink frame),
+  vk_test (offsets up and left against the reference, the spill's row
+  in the rect's bottom pixels, only the rect's tiles, a changed cell
+  and spill cell, dropped, an offset past a cell held), link_test (a
+  layer, spill and offset reach the host; an offset alone; dropped;
+  layers and spill runs out of bounds refused).
 
 - [x] **kitty's feature query: `CTUI_KITTY_GFX.e`** (2026-12-03, kitty
   0.51.1's "kitty as the spec" pass). kitty 0.50 added the graphics key

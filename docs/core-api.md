@@ -253,6 +253,16 @@ this directly except at the two ends of its lifecycle and
   next flush. A sink screen never writes the terminal (resize included);
   images go to a graphics sink (`ctui_gfx_set_sink()`) beside it.
   `NULL` goes back to the terminal with a full redraw.
+- Scroll layers (`CTUI_LAYERS` slots, `s->layer[]`, `s->shown[]` as the
+  sink last took them): `ctui_screen_layer(s, i, row, col, rows, cols)`
+  (rows 0 drops it; a resize drops all), `ctui_screen_layer_offset(s, i,
+  dx, dy)` (pixels up and left, below a cell), `ctui_screen_layer_cell(s,
+  i, r, c)` (r <= rows, c <= cols: the screen's cell in the rect, the
+  spill's on the row below and the column right). A pixel sink
+  (`src/vk/`) draws the rect's content shifted, the spill coming in; a
+  terminal writes the rect's cells as they are. The spills are cells
+  after the grid: `ctui_screen_ncells(s)` in all, slot i's from
+  `cells + rows * cols + i * CTUI_SPILL(rows, cols)`.
 
 ## `compositor.h` — `CTUI_COMPOSITOR`
 

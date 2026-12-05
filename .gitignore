@@ -8,6 +8,7 @@ coverage/
 *.gcda
 *.gcov
 flushbench
+vkbench
 *.spv.h
 *.ttf.h
 wl-gen/

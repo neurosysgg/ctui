@@ -3,6 +3,7 @@
 #include "ctui_internal.h"
 #include "gfx.h"
 #include "log.h"
+#include "term.h"
 #include "utf8.h"
 
 #include <stdio.h>
@@ -10,13 +11,22 @@
 #include <string.h>
 #include <unistd.h>
 
+size_t ctui_screen_ncells(const CTUI_SCREEN *s) {
+  return (size_t)s->rows * (size_t)s->cols +
+         CTUI_LAYERS * CTUI_SPILL(s->rows, s->cols);
+}
+
 static void screen_alloc(CTUI_SCREEN *s, int rows, int cols) {
   s->rows = rows;
   s->cols = cols;
-  s->cells = calloc((size_t)rows * (size_t)cols, sizeof(CTUI_CELL));
-  s->buffer = calloc((size_t)rows * (size_t)cols, sizeof(CTUI_CELL));
+  size_t n = ctui_screen_ncells(s);
+  s->cells = calloc(n, sizeof(CTUI_CELL));
+  s->buffer = calloc(n, sizeof(CTUI_CELL));
+  memset(s->layer, 0, sizeof s->layer);
+  /* none shown can match: the first frame sends them */
+  memset(s->shown, 0xff, sizeof s->shown);
 
-  for (int i = 0; i < rows * cols; i++) {
+  for (size_t i = 0; i < n; i++) {
     s->cells[i].ch = ' ';
     s->buffer[i].ch = '\0'; /* force buffer flush on next draw */
   }
@@ -76,9 +86,11 @@ void ctui_screen_resize(CTUI_SCREEN *s, int rows, int cols) {
 }
 
 static void screen_invalidate(CTUI_SCREEN *s) {
-  for (int i = 0; i < s->rows * s->cols; i++) {
+  size_t n = ctui_screen_ncells(s);
+  for (size_t i = 0; i < n; i++) {
     s->buffer[i].ch = '\0';
   }
+  memset(s->shown, 0xff, sizeof s->shown);
 }
 
 void ctui_screen_set_sink(CTUI_SCREEN *s, const CTUI_SCREEN_SINK *sink,
@@ -90,18 +102,91 @@ void ctui_screen_set_sink(CTUI_SCREEN *s, const CTUI_SCREEN_SINK *sink,
   screen_invalidate(s);
 }
 
+static void blank(CTUI_CELL *c, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    c[i].ch = ' ';
+    c[i].fg = CTUI_COLOR_DEFAULT;
+    c[i].bg = CTUI_COLOR_DEFAULT;
+    c[i].color_mode = CTUI_COLOR_MODE_BASIC;
+    c[i].kitty_row = 0;
+    c[i].kitty_col = 0;
+    c[i].attr = 0;
+  }
+}
+
 void ctui_screen_clear(CTUI_SCREEN *s) {
   ctui_logf(E_DBG, "[CTUI:SCREEN] - clearing %dx%d screen @ tick %d\n",
             s->cols, s->rows, ctui_tick_advance());
-  for (int i = 0; i < s->rows * s->cols; i++) {
-    s->cells[i].ch = ' ';
-    s->cells[i].fg = CTUI_COLOR_DEFAULT;
-    s->cells[i].bg = CTUI_COLOR_DEFAULT;
-    s->cells[i].color_mode = CTUI_COLOR_MODE_BASIC;
-    s->cells[i].kitty_row = 0;
-    s->cells[i].kitty_col = 0;
-    s->cells[i].attr = 0;
+  blank(s->cells, ctui_screen_ncells(s));
+}
+
+static CTUI_CELL *spill(CTUI_SCREEN *s, int i) {
+  return s->cells + (size_t)s->rows * (size_t)s->cols +
+         (size_t)i * CTUI_SPILL(s->rows, s->cols);
+}
+
+int ctui_screen_layer(CTUI_SCREEN *s, int i, int row, int col, int rows,
+                      int cols) {
+  if (i < 0 || i >= CTUI_LAYERS ||
+      (rows > 0 && (row < 0 || col < 0 || cols <= 0 || row + rows > s->rows ||
+                    col + cols > s->cols))) {
+    ctui_logf(E_WRN,
+              "[CTUI:SCREEN] - layer %d at %d,%d %dx%d off a %dx%d screen "
+              "@ tick %d\n",
+              i, row, col, cols, rows, s->cols, s->rows, ctui_tick_advance());
+    return -1;
   }
+  CTUI_LAYER *l = &s->layer[i];
+  if (rows <= 0) {
+    *l = (CTUI_LAYER){0};
+    return 0;
+  }
+  if (l->row != row || l->col != col || l->rows != rows || l->cols != cols) {
+    ctui_logf(E_INF,
+              "[CTUI:SCREEN] - layer %d at %d,%d %dx%d @ tick %d\n", i, row,
+              col, cols, rows, ctui_tick_advance());
+  }
+  *l = (CTUI_LAYER){(uint16_t)row, (uint16_t)col, (uint16_t)rows,
+                    (uint16_t)cols, 0, 0};
+  blank(spill(s, i), CTUI_SPILL(s->rows, s->cols));
+  return 0;
+}
+
+void ctui_screen_layer_offset(CTUI_SCREEN *s, int i, int dx, int dy) {
+  if (i < 0 || i >= CTUI_LAYERS || !s->layer[i].rows || dx < 0 || dy < 0 ||
+      dx > 0xffff || dy > 0xffff) {
+    ctui_logf(E_WRN, "[CTUI:SCREEN] - layer %d offset %d,%d refused @ tick %d\n",
+              i, dx, dy, ctui_tick_advance());
+    return;
+  }
+  /* past a cell is a scroll, not an offset: held at the cell's last pixel */
+  int cw = 0, ch = 0;
+  ctui_cell_px(&cw, &ch);
+  if (cw > 0 && dx >= cw) {
+    dx = cw - 1;
+  }
+  if (ch > 0 && dy >= ch) {
+    dy = ch - 1;
+  }
+  s->layer[i].dx = (uint16_t)dx;
+  s->layer[i].dy = (uint16_t)dy;
+}
+
+CTUI_CELL *ctui_screen_layer_cell(CTUI_SCREEN *s, int i, int r, int c) {
+  if (i < 0 || i >= CTUI_LAYERS || !s->layer[i].rows) {
+    return NULL;
+  }
+  const CTUI_LAYER *l = &s->layer[i];
+  if (r < 0 || c < 0 || r > l->rows || c > l->cols) {
+    return NULL;
+  }
+  if (r == l->rows) {
+    return spill(s, i) + c;
+  }
+  if (c == l->cols) {
+    return spill(s, i) + l->cols + 1 + r;
+  }
+  return &s->cells[(size_t)(l->row + r) * (size_t)s->cols + l->col + c];
 }
 
 static int screen_put(CTUI_SCREEN *s, int row, int col, uint32_t ch,
@@ -549,15 +634,16 @@ static int repeat_run(const CTUI_SCREEN *s, int r, int c) {
 
 /* the sink gets whole frames, and only changed ones */
 static void flush_sink(CTUI_SCREEN *s) {
-  size_t n = (size_t)s->rows * (size_t)s->cols;
+  size_t n = ctui_screen_ncells(s);
   size_t i = 0;
-  if (memcmp(s->cells, s->buffer, n * sizeof(CTUI_CELL)) == 0) {
+  int layers = memcmp(s->layer, s->shown, sizeof s->layer) != 0;
+  if (!layers && memcmp(s->cells, s->buffer, n * sizeof(CTUI_CELL)) == 0) {
     return;
   }
-  while (i < n && same_cell(&s->cells[i], &s->buffer[i])) {
+  while (!layers && i < n && same_cell(&s->cells[i], &s->buffer[i])) {
     i++;
   }
-  if (i == n) {
+  if (!layers && i == n) {
     return;
   }
   if (s->sink->frame(s->sink_ctx, s) != 0) {
@@ -568,6 +654,7 @@ static void flush_sink(CTUI_SCREEN *s) {
   ctui_logf(E_INF, "[CTUI:SCREEN] - frame handed to the sink @ tick %d\n",
             ctui_tick_advance());
   memcpy(s->buffer, s->cells, sizeof(CTUI_CELL) * n);
+  memcpy(s->shown, s->layer, sizeof s->shown);
 }
 
 void ctui_screen_flush(CTUI_SCREEN *s) {

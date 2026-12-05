@@ -21,12 +21,14 @@
 
 static CTUI_CELL got[64 * 16];
 static int got_rows, got_cols, frames;
+static CTUI_LAYER got_layer[CTUI_LAYERS];
 
 static int t_frame(void *ctx, const CTUI_SCREEN *s) {
   (void)ctx;
   got_rows = s->rows;
   got_cols = s->cols;
-  memcpy(got, s->cells, (size_t)s->rows * s->cols * sizeof *got);
+  memcpy(got, s->cells, ctui_screen_ncells(s) * sizeof *got);
+  memcpy(got_layer, s->layer, sizeof got_layer);
   frames++;
   return 0;
 }
@@ -328,6 +330,36 @@ int main(void) {
                    got_rows);
   app_step(&ev); /* the ack */
 
+  /* scroll layers: the host offered them after HELLO, its grids hold the
+   * spills; a layer, its spill and its offset go with the frame */
+  ctui_screen_layer(s, 1, 1, 2, 3, 10);
+  ctui_screen_layer_cell(s, 1, 3, 4)->ch = 'S';
+  ctui_screen_layer_cell(s, 1, 0, 10)->ch = 'R';
+  ctui_screen_layer_offset(s, 1, 0, 5);
+  ctui_screen_flush(s);
+  ctui_link_host_read(h);
+  size_t spill = 6 * 30 + CTUI_SPILL(6, 30);
+  CTUI_TEST_ASSERT(got_layer[1].rows == 3 && got_layer[1].cols == 10 &&
+                       got_layer[1].row == 1 && got_layer[1].dy == 5 &&
+                       !got_layer[0].rows && got[spill + 4].ch == 'S' &&
+                       got[spill + 11].ch == 'R',
+                   "a layer, its spill's row and column and its offset in the "
+                   "host's screen");
+  app_step(&ev);
+  int before = frames;
+  ctui_screen_layer_offset(s, 1, 0, 9);
+  ctui_screen_flush(s);
+  ctui_link_host_read(h);
+  CTUI_TEST_ASSERT(frames == before + 1 && got_layer[1].dy == 9 &&
+                       got_text(5, "bottom") && got[spill + 4].ch == 'S',
+                   "the offset alone moved: a frame for it, the cells kept");
+  app_step(&ev);
+  ctui_screen_layer(s, 1, 0, 0, 0, 0);
+  ctui_screen_flush(s);
+  ctui_link_host_read(h);
+  CTUI_TEST_ASSERT(!got_layer[1].rows, "dropped: gone from the host's too");
+  app_step(&ev);
+
   /* clusters go by their codepoints */
   ctui_screen_puts(s, 3, 0, "e\xcc\x81!", 7, 0);
   ctui_screen_flush(s);
@@ -478,6 +510,33 @@ int main(void) {
                    "a run past the grid's edge: refused");
   ctui_link_host_free(h2);
   close(raw[0]);
+
+  /* layers and spill runs out of their bounds: refused */
+  int lrefused = 0;
+  for (int i = 0; i < 3; i++) {
+    socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, raw);
+    h2 = ctui_link_host_new(raw[1], &sinks);
+    ctui_link_send(raw[0], CTUI_LINK_HELLO, &hello, sizeof hello, NULL, 0, -1);
+    ctui_link_host_grid(h2, 4, 20, 9, 18);
+    CTUI_LINK_M_LAYERS badl = {.gen = 1};
+    CTUI_LINK_RUN sr = {.row = (uint16_t)(4 + (i == 1 ? CTUI_LAYERS : 0)),
+                        .col = (uint16_t)(i == 2 ? CTUI_SPILL(4, 20) : 0),
+                        .n = 1};
+    CTUI_LINK_M_FRAME sf = {.gen = 1, .runs = 1};
+    if (i == 0) {
+      badl.layer[0] = (CTUI_LAYER){.row = 2, .rows = 3, .cols = 1};
+      ctui_link_send(raw[0], CTUI_LINK_LAYERS, &badl, sizeof badl, NULL, 0, -1);
+    } else {
+      ctui_link_send(raw[0], CTUI_LINK_FRAME, &sf, sizeof sf, &sr, sizeof sr, -1);
+    }
+    lrefused += ctui_link_host_read(h2) == -1;
+    ctui_link_host_free(h2);
+    close(raw[0]);
+  }
+  CTUI_TEST_ASSERT(lrefused == 3,
+                   "a layer past the grid, a run past the last spill or past "
+                   "a spill's end: refused (%d of 3)",
+                   lrefused);
 
   socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, raw);
   h2 = ctui_link_host_new(raw[1], &sinks);

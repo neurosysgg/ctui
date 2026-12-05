@@ -67,6 +67,13 @@
  * 4; drawn over the background as it is, neither tinted, dimmed nor
  * smeared bold (an underline or strike still goes over it) */
 #define CTUI_VK_COLOR (1u << 12)
+/* a screen's scroll layers (core/screen.h) are drawn: a pixel in one's
+ * rect takes its cell at (x + dx, y + dy), from the spill below and right
+ * of the rect past it. They ride in the cell buffer after the spills
+ * (CTUI_SPILL() cells a slot), a cell's words a layer: row | col << 16,
+ * rows | cols << 16, dx | dy << 16. Pixel placements don't move with them
+ * (placeholder cells do) */
+
 /* the slot drawn as a box: a codepoint the atlas lacks */
 #define CTUI_VK_GLYPH_BOX 0xffffu
 

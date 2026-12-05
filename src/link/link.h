@@ -14,6 +14,8 @@
  * a list of the runs that changed, one frame in flight -- the app's sink
  * always takes a frame, keeping what changed until the host took the one
  * before, so a slow host makes the app skip frames, never queue them.
+ * The screen's scroll layers (core/screen.h) go with the frame to a host
+ * that draws them, their spills in the grid after its cells.
  * Image calls go as they are, their pixels in a memfd each. The host
  * never blocks on an app: a full socket drops the input it would have
  * sent (logged).

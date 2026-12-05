@@ -28,6 +28,8 @@ struct CTUI_LINK_HOST {
   char *buf;
   unsigned dropped; /* events that found the socket full */
   int scroll_fine;  /* the app said SCROLL_WANT */
+  /* its layers as the last LAYERS said, for the FRAME after it */
+  CTUI_LAYER layer[CTUI_LAYERS];
   int scroll_acc;   /* else CTUI_MOUSE_SCROLL's rest, short of a click */
   int ack_owed;     /* an ack that found it full: sent at the next chance */
 };
@@ -55,6 +57,7 @@ CTUI_LINK_HOST *ctui_link_host_new(int fd, const CTUI_LINK_HOST_SINKS *sinks) {
 static void offer(CTUI_LINK_HOST *h) {
   h->scroll_fine = h->scroll_acc = 0;
   ctui_link_send(h->fd, CTUI_LINK_SCROLL_CAN, NULL, 0, NULL, 0, -1);
+  ctui_link_send(h->fd, CTUI_LINK_LAYER_CAN, NULL, 0, NULL, 0, -1);
 }
 
 CTUI_LINK_HOST *ctui_link_host_adopt(int fd,
@@ -113,10 +116,12 @@ void ctui_link_host_free(CTUI_LINK_HOST *h) {
 int ctui_link_host_fd(const CTUI_LINK_HOST *h) { return h->fd; }
 
 int ctui_link_host_grid(CTUI_LINK_HOST *h, int rows, int cols, int cw, int ch) {
-  if (rows <= 0 || cols <= 0 || rows > 0xffff || cols > 0xffff) {
+  if (rows <= 0 || cols <= 0 ||
+      (unsigned)rows + (unsigned)cols >= CTUI_LINK_SIDES_MAX) {
     return -1;
   }
-  size_t bytes = (size_t)rows * (size_t)cols * sizeof(CTUI_CELL);
+  size_t bytes = ((size_t)rows * (size_t)cols +
+                  CTUI_LAYERS * CTUI_SPILL(rows, cols)) * sizeof(CTUI_CELL);
   int fd = memfd_create("ctui-link-grid", MFD_CLOEXEC);
   if (fd < 0 || ftruncate(fd, (off_t)bytes) != 0) {
     if (fd >= 0) {
@@ -148,6 +153,7 @@ int ctui_link_host_grid(CTUI_LINK_HOST *h, int rows, int cols, int cw, int ch) {
   h->grid_bytes = bytes;
   h->rows = rows;
   h->cols = cols;
+  memset(h->layer, 0, sizeof h->layer);
   CTUI_LINK_M_GRID g = {
       .gen = ++h->gen, .rows = rows, .cols = cols, .cw = cw, .ch = ch};
   int r = ctui_link_send(h->fd, CTUI_LINK_GRID, &g, sizeof g, NULL, 0, fd);
@@ -187,8 +193,10 @@ static int frame(CTUI_LINK_HOST *h, const char *body, size_t n) {
         n < sizeof f + (size_t)f.runs * sizeof *runs) {
       return -1;
     }
+    size_t grid = (size_t)h->rows * (size_t)h->cols;
+    size_t stride = CTUI_SPILL(h->rows, h->cols);
     if (!f.runs) {
-      size_t all = (size_t)h->rows * (size_t)h->cols;
+      size_t all = grid + CTUI_LAYERS * stride;
       for (size_t i = 0; i < all; i++) {
         h->screen->cells[i] = host_cell(h, h->grid[i]);
       }
@@ -196,14 +204,20 @@ static int frame(CTUI_LINK_HOST *h, const char *body, size_t n) {
     for (uint32_t k = 0; k < f.runs; k++) {
       CTUI_LINK_RUN r;
       memcpy(&r, &runs[k], sizeof r);
-      if (r.row >= h->rows || r.col + r.n > h->cols) {
+      size_t at;
+      if (r.row < h->rows && r.col + r.n <= h->cols) {
+        at = (size_t)r.row * (size_t)h->cols + r.col;
+      } else if (r.row >= h->rows && r.row - h->rows < CTUI_LAYERS &&
+                 r.col + (size_t)r.n <= stride) {
+        at = grid + (size_t)(r.row - h->rows) * stride + r.col;
+      } else {
         return -1;
       }
-      size_t at = (size_t)r.row * (size_t)h->cols + r.col;
       for (unsigned i = 0; i < r.n; i++) {
         h->screen->cells[at + i] = host_cell(h, h->grid[at + i]);
       }
     }
+    memcpy(h->screen->layer, h->layer, sizeof h->layer);
     if (h->s.screen) {
       ctui_screen_flush(h->screen);
     }
@@ -389,6 +403,25 @@ static int take(CTUI_LINK_HOST *h, long len, int fd) {
     return 0;
   case CTUI_LINK_FRAME:
     return frame(h, body, n);
+  case CTUI_LINK_LAYERS: {
+    CTUI_LINK_M_LAYERS m;
+    if (n < sizeof m) {
+      return -1;
+    }
+    memcpy(&m, body, sizeof m);
+    if (m.gen != h->gen) {
+      return 0; /* an older grid's, as its frame */
+    }
+    for (int i = 0; i < CTUI_LAYERS; i++) {
+      const CTUI_LAYER *l = &m.layer[i];
+      if (l->rows && (!l->cols || l->row + l->rows > h->rows ||
+                      l->col + l->cols > h->cols)) {
+        return -1;
+      }
+    }
+    memcpy(h->layer, m.layer, sizeof h->layer);
+    return 0;
+  }
   case CTUI_LINK_CLUSTER:
     return cluster(h, body, n);
   case CTUI_LINK_DEFAULT: {

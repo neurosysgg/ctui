@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 /* an image being painted (image_begin()'s buffer), kept between frames:
@@ -58,6 +59,13 @@ struct CTUI_LINK {
   void *dnd_ctx;
   int dnd_can; /* the host sent DND_CAN (since its last RESET) */
   int scroll_can; /* the host sent SCROLL_CAN (since its last RESET) */
+  int layer_can;  /* the host sent LAYER_CAN (since its last RESET) */
+  /* the cells the grid holds: its own, then (a host that makes them) the
+   * layers' spills -- all of them or none */
+  size_t ncells;
+  /* the newest layers, and whether the host has them yet */
+  CTUI_LAYER layer[CTUI_LAYERS];
+  int layers_dirty;
   /* an OSC from the host for the loop (take()'s 2) */
   CTUI_OSC_EVENT_DATA osc;
   char *osc_text;
@@ -121,22 +129,34 @@ static void tell_cluster(CTUI_LINK *l, uint32_t ch) {
   }
 }
 
+/* the run row of cell i: the grid's, past it rows + a spill's slot */
+static int run_row(const CTUI_LINK *l, size_t i, size_t *col) {
+  size_t grid = (size_t)l->rows * (size_t)l->cols;
+  if (i < grid) {
+    *col = i % (size_t)l->cols;
+    return (int)(i / (size_t)l->cols);
+  }
+  size_t stride = CTUI_SPILL(l->rows, l->cols);
+  *col = (i - grid) % stride;
+  return l->rows + (int)((i - grid) / stride);
+}
+
 /* what changed since the last frame shipped, into the grid and to the
  * host as its runs: one frame in flight */
 static void ship(CTUI_LINK *l) {
-  if (l->inflight || !l->any_dirty || !l->grid) {
+  if (l->inflight || (!l->any_dirty && !l->layers_dirty) || !l->grid) {
     return;
   }
   uint32_t nr = 0;
   int all = 0;
-  size_t n = (size_t)l->rows * (size_t)l->cols;
+  size_t n = l->ncells, col0, colj;
   for (size_t i = 0; i < n; i++) {
     if (!l->dirty[i]) {
       continue;
     }
     size_t j = i;
-    int row = (int)(i / (size_t)l->cols);
-    while (j < n && l->dirty[j] && (int)(j / (size_t)l->cols) == row) {
+    int row = run_row(l, i, &col0);
+    while (j < n && l->dirty[j] && run_row(l, j, &colj) == row) {
       uint32_t ch = l->latest[j].ch;
       if ((ch & CTUI_CELL_CLUSTER) && !(ch & CTUI_CELL_CONT)) {
         tell_cluster(l, ch);
@@ -146,7 +166,7 @@ static void ship(CTUI_LINK *l) {
     memcpy(&l->grid[i], &l->latest[i], (j - i) * sizeof(CTUI_CELL));
     if (nr < CTUI_LINK_RUNS) {
       l->runs[nr] = (CTUI_LINK_RUN){.row = (uint16_t)row,
-                                    .col = (uint16_t)(i % (size_t)l->cols),
+                                    .col = (uint16_t)col0,
                                     .n = (uint16_t)(j - i)};
     }
     nr++;
@@ -154,6 +174,17 @@ static void ship(CTUI_LINK *l) {
   }
   if (nr > CTUI_LINK_RUNS) {
     all = 1;
+  }
+  if (l->layers_dirty) {
+    CTUI_LINK_M_LAYERS m = {.gen = l->gen};
+    memcpy(m.layer, l->layer, sizeof m.layer);
+    send0(l, CTUI_LINK_LAYERS, &m, sizeof m);
+    l->layers_dirty = 0;
+    if (!nr) {
+      /* the layers alone moved: a frame of one empty run (none would be
+       * the whole grid) */
+      l->runs[nr++] = (CTUI_LINK_RUN){0, 0, 0};
+    }
   }
   CTUI_LINK_M_FRAME f = {.gen = l->gen, .runs = all ? 0 : nr};
   l->any_dirty = 0;
@@ -172,9 +203,15 @@ static int sink_frame(void *ctx, const CTUI_SCREEN *s) {
   if (s->rows != l->rows || s->cols != l->cols) {
     return 0; /* a grid that's gone: the resize redraws all of it */
   }
-  size_t n = (size_t)s->rows * (size_t)s->cols;
+  /* the spills and layers only to a host that draws them */
+  int layers = l->layer_can && l->ncells == ctui_screen_ncells(s);
+  size_t n = layers ? l->ncells : (size_t)s->rows * (size_t)s->cols;
   int full = l->full;
   l->full = 0;
+  if (layers && (full || memcmp(l->layer, s->layer, sizeof l->layer))) {
+    memcpy(l->layer, s->layer, sizeof l->layer);
+    l->layers_dirty = 1;
+  }
   for (size_t i = 0; i < n; i++) {
     if (full || memcmp(&s->cells[i], &s->buffer[i], sizeof(CTUI_CELL)) != 0) {
       l->latest[i] = s->cells[i];
@@ -502,6 +539,8 @@ static void want_scroll(void *ctx) {
 static void take_reset(CTUI_LINK *l) {
   l->dnd_can = 0; /* a new host says again whether it does */
   l->scroll_can = 0;
+  l->layer_can = 0;
+  l->layers_dirty = 0;
   if (l->told) {
     memset(l->told, 0, l->n_told);
   }
@@ -547,11 +586,17 @@ static void take_reset(CTUI_LINK *l) {
 
 /* a new grid from the host: mapped, the newest cells sized to it */
 static int take_grid(CTUI_LINK *l, const CTUI_LINK_M_GRID *g, int fd) {
-  if (fd < 0 || g->rows <= 0 || g->cols <= 0 || g->rows > 0xffff ||
-      g->cols > 0xffff) {
+  if (fd < 0 || g->rows <= 0 || g->cols <= 0 ||
+      (unsigned)g->rows + (unsigned)g->cols >= CTUI_LINK_SIDES_MAX) {
     return -1;
   }
+  /* an older host's grid is its cells alone: no spills in it */
   size_t n = (size_t)g->rows * (size_t)g->cols;
+  size_t all = n + CTUI_LAYERS * CTUI_SPILL(g->rows, g->cols);
+  struct stat st;
+  if (fstat(fd, &st) == 0 && (size_t)st.st_size >= all * sizeof(CTUI_CELL)) {
+    n = all;
+  }
   void *map = mmap(NULL, n * sizeof(CTUI_CELL), PROT_READ | PROT_WRITE,
                    MAP_SHARED, fd, 0);
   CTUI_CELL *latest = calloc(n, sizeof *latest);
@@ -571,6 +616,8 @@ static int take_grid(CTUI_LINK *l, const CTUI_LINK_M_GRID *g, int fd) {
   free(l->dirty);
   l->grid = map;
   l->grid_bytes = n * sizeof(CTUI_CELL);
+  l->ncells = n;
+  l->layers_dirty = 0;
   l->latest = latest;
   l->dirty = dirty;
   l->any_dirty = 0;
@@ -628,6 +675,13 @@ static int take(CTUI_LINK *l, long len, int fd) {
   case CTUI_LINK_SCROLL_CAN:
     l->scroll_can = 1;
     want_scroll(l);
+    break;
+  case CTUI_LINK_LAYER_CAN:
+    /* the layers and spills go from the next frame: every cell again */
+    l->layer_can = 1;
+    if (l->screen) {
+      ctui_screen_set_sink(l->screen, &k_screen, l);
+    }
     break;
   case CTUI_LINK_APP:
     if (l->app) {

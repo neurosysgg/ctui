@@ -126,6 +126,11 @@ test-present_test: $(CORE_SRC) $(CORE_HDR) $(VK_SRC) $(VK_WL_SRC) $(wildcard src
 flushbench: $(CORE_SRC) $(CORE_HDR) tools/harness/vt.c tools/harness/vt.h tools/flushbench.c
 	$(CC) $(CFLAGS) -O2 -Itools -o $@ $(CORE_SRC) tools/harness/vt.c tools/flushbench.c $(LDLIBS)
 
+# what a frame costs src/vk/ on the card: idle, whole-row scrolls, a
+# scroll layer gliding (ctui-wm's notes/mouse.md, s3)
+vkbench: $(CORE_SRC) $(CORE_HDR) $(VK_SRC) src/vk/vk.h $(VK_SPV) $(VK_FONT) tools/vkbench.c
+	$(CC) $(CFLAGS) -O2 -o $@ $(CORE_SRC) $(VK_SRC) tools/vkbench.c $(LDLIBS) $(VK_LIBS)
+
 # src/query/ is libc only (ctui-mus's headless core links it): it must
 # compile with nothing of ctui's on the include path
 query-alone:

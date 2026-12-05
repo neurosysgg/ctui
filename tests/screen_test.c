@@ -469,6 +469,55 @@ static void test_sink(void) {
   ctui_screen_free(s);
 }
 
+/* scroll layers: a terminal writes the rect's cells as they are, the
+ * offset and spill ignored; a sink gets a frame when only they changed */
+static int layer_frames;
+static int layer_frame(void *ctx, const CTUI_SCREEN *s) {
+  (void)ctx, (void)s;
+  layer_frames++;
+  return 0;
+}
+
+static void test_layers(void) {
+  CTUI_SCREEN *s = ctui_screen_create(3, 5);
+  char out[512];
+  capture_flush(s, out, sizeof out);
+  CTUI_TEST_ASSERT(ctui_screen_ncells(s) == 15 + CTUI_LAYERS * 9,
+                   "a screen's cells: its own, then a spill per layer slot");
+  ctui_screen_layer(s, 0, 1, 1, 2, 3);
+  ctui_screen_layer_cell(s, 0, 2, 0)->ch = 'S';
+  ctui_screen_layer_cell(s, 0, 0, 3)->ch = 'R';
+  ctui_screen_layer_offset(s, 0, 0, 4);
+  size_t n = capture_flush(s, out, sizeof out);
+  CTUI_TEST_ASSERT(n == 0, "a terminal: layer, spill and offset write nothing (%zu)", n);
+  ctui_screen_layer_cell(s, 0, 1, 2)->ch = 'Q';
+  n = capture_flush(s, out, sizeof out);
+  CTUI_TEST_ASSERT(s->cells[2 * 5 + 3].ch == 'Q' && strstr(out, "\x1b[3;4H") &&
+                       strchr(out, 'Q'),
+                   "a cell of the rect is the screen's: written where it is");
+  ctui_screen_layer_offset(s, 0, 2, 0);
+  CTUI_TEST_ASSERT(s->layer[0].dx == 2 && s->layer[0].dy == 0,
+                   "an offset taken as given while the cell's size is unknown");
+  ctui_screen_resize(s, 4, 6);
+  CTUI_TEST_ASSERT(!s->layer[0].rows, "a resize drops the layers");
+
+  static const CTUI_SCREEN_SINK sink = {layer_frame};
+  ctui_screen_set_sink(s, &sink, NULL);
+  ctui_screen_flush(s);
+  int f = layer_frames;
+  ctui_screen_flush(s);
+  ctui_screen_layer(s, 3, 0, 0, 2, 2);
+  ctui_screen_flush(s);
+  ctui_screen_layer_offset(s, 3, 1, 1);
+  ctui_screen_flush(s);
+  ctui_screen_flush(s);
+  CTUI_TEST_ASSERT(layer_frames == f + 2,
+                   "a sink: a frame for the layer, one for its offset alone, "
+                   "none when nothing moved (%d)",
+                   layer_frames - f);
+  ctui_screen_free(s);
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
 
@@ -481,6 +530,7 @@ int main(void) {
   test_flush_unused_fields();
   test_resize_forces_redraw();
   test_sink();
+  test_layers();
 
   return ctui_test_summary();
 }

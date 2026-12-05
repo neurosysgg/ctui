@@ -52,6 +52,7 @@ layout(push_constant) uniform Push {
   uint pad_x; // the cells' origin (src/vk/vk.h ctui_vk_set_pad()): the
   uint pad_y; // inset around them is the default background
   uint def_a; // the default background's alpha
+  uint nlayer; // the layer table's entries to look at
 };
 
 // CTUI_ATTR_* (core/cell.h)
@@ -63,6 +64,7 @@ const uint UL_DOUBLE = 1u, UL_CURLY = 2u, UL_DOTTED = 3u, UL_DASHED = 4u;
 const uint BOX = 0xffffu;
 const uint NO_WIPE = 0xffffffffu;
 const uint TAB = 12u;
+const uint LAYERS = 8u; // CTUI_LAYERS (core/screen.h)
 const int UNDER_BG = -1073741824; // CTUI_GFX_KITTY_Z_UNDER_BG
 // the most texels a side one pixel averages: a bigger shrink skips
 const uint AREA_MAX = 16u;
@@ -246,12 +248,33 @@ void main() {
   uint fg = def_fg;
   uint ul = 0u, ulc = 0u; // an underline with its own colour, and that
   if (cx < cols && cy < rows) {
-    uint i = (cy * cols + cx) * 4u;
+    uint lx = x - pad_x, ly = y - pad_y;
+    uint ci = cy * cols + cx;
+    // in a scroll layer (src/vk/vk.c's table after the spills): its cells
+    // drawn up and left by its offset, the spill's coming in below and
+    // right of its rect
+    uint spills = rows * cols, stride = cols + 1u + rows;
+    for (uint l = 0u; l < nlayer; l++) {
+      uint b = (spills + LAYERS * stride + l) * 4u;
+      uint lr = cell[b] & 0xffffu, lc = cell[b] >> 16;
+      uint lrows = cell[b + 1u] & 0xffffu, lcols = cell[b + 1u] >> 16;
+      if (lrows == 0u || cx < lc || cx >= lc + lcols || cy < lr || cy >= lr + lrows)
+        continue;
+      lx += cell[b + 2u] & 0xffffu;
+      ly += cell[b + 2u] >> 16;
+      uint r = ly / gh - lr, c = lx / gw - lc;
+      uint sp = spills + l * stride;
+      ci = r < lrows && c < lcols ? (lr + r) * cols + lc + c
+         : r >= lrows             ? sp + c
+                                  : sp + lcols + 1u + r;
+      break;
+    }
+    uint i = ci * 4u;
     uint g = cell[i] & 0xffffu, a = cell[i] >> 16;
     fg = (a & FG_DEFAULT) != 0u ? def_fg : cell[i + 1u];
     uint bg = (a & BG_DEFAULT) != 0u ? def_bg : cell[i + 2u];
     bg_default = (a & BG_DEFAULT) != 0u;
-    uint gx = (x - pad_x) % gw, gy = (y - pad_y) % gh;
+    uint gx = lx % gw, gy = ly % gh;
     if ((a & PLACEHOLDER) != 0u) {
       // the image is the cell's content: a z 0 placement, over the
       // ones under text, under the ones over it
@@ -269,7 +292,7 @@ void main() {
         cov = max(cov, coverage(g, gx - 1u, gy));
     }
     if ((a & UNDERLINE) != 0u) {
-      uint u = underline(a >> 5 & 7u, x - pad_x, gy);
+      uint u = underline(a >> 5 & 7u, lx, gy);
       if ((cell[i + 3u] & UL_OWN) != 0u) {
         ul = u;
         ulc = cell[i + 3u] & 0xffffffu;

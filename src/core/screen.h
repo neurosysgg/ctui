@@ -20,10 +20,30 @@ typedef struct {
   int (*frame)(void *ctx, const CTUI_SCREEN *s);
 } CTUI_SCREEN_SINK;
 
+/* A scroll layer (ctui-wm's notes/mouse.md, s3): a rect of the screen
+ * whose content a sink that paints pixels (src/vk/'s) draws dx, dy pixels
+ * up and left, clipped to the rect -- a list gliding by less than a row
+ * while what's around it stays put. Its content is the screen's own cells
+ * in the rect plus a spill: the row below it (cols + 1 cells, the corner
+ * last) and the column right of it (rows cells), which come into view as
+ * it's drawn up or left. A terminal shows the rect's cells as they are,
+ * the offset and the spill ignored: whole rows, nothing lost. */
+#define CTUI_LAYERS 8
+typedef struct {
+  uint16_t row, col, rows, cols; /* rows 0: unused */
+  uint16_t dx, dy; /* pixels, less than a cell's (ctui_cell_px()) */
+} CTUI_LAYER;
+/* the spill cells a layer slot holds on a rows x cols screen, after the
+ * screen's own: slot i's at cells + rows * cols + i * CTUI_SPILL(...) */
+#define CTUI_SPILL(rows, cols) ((size_t)(cols) + 1u + (size_t)(rows))
+
 struct CTUI_SCREEN {
   int rows, cols;
+  /* rows * cols, then CTUI_LAYERS spills (ctui_screen_ncells() in all) */
   CTUI_CELL *cells;  /* frame being built */
   CTUI_CELL *buffer; /* buffer currently displayed on screen */
+  /* the layers being built, and as the sink last took them */
+  CTUI_LAYER layer[CTUI_LAYERS], shown[CTUI_LAYERS];
   /* internal -- ctui_screen_flush()'s scratch buffer for the ANSI byte
    * stream, sized once (rows*cols*64 worst case) and reused every frame
    * instead of malloc/free per flush */
@@ -55,5 +75,21 @@ void ctui_screen_resize(CTUI_SCREEN *s, int rows, int cols);
  * placements went with it, so whoever put some (ctui_gfx_kitty_put())
  * puts them again once this has moved on */
 unsigned ctui_screen_clears(void);
+
+/* the cells s holds, its spills' included */
+size_t ctui_screen_ncells(const CTUI_SCREEN *s);
+/* layer i (< CTUI_LAYERS) over rows x cols cells at (row, col), its offset
+ * 0 and its spill blank; rows 0 drops it. A resize drops every layer.
+ * 0, or -1 (i out of range, the rect off the screen: logged) */
+int ctui_screen_layer(CTUI_SCREEN *s, int i, int row, int col, int rows,
+                      int cols);
+/* layer i's content drawn dx, dy pixels up and left (each below the
+ * cell's size, ctui_cell_px(), held at its last pixel past it: a whole
+ * row is the content scrolled, not the offset) */
+void ctui_screen_layer_offset(CTUI_SCREEN *s, int i, int dx, int dy);
+/* layer i's cell (r, c) of its content, r <= rows and c <= cols: in the
+ * rect the screen's, on its last row or column the spill's. NULL out of
+ * range or for a dropped layer */
+CTUI_CELL *ctui_screen_layer_cell(CTUI_SCREEN *s, int i, int r, int c);
 
 #endif

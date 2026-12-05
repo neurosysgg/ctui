@@ -452,6 +452,38 @@ static unsigned tiles_under(unsigned x, unsigned y, unsigned w, unsigned h) {
   return ((x1 - 1) / 16 - x / 16 + 1) * ((y1 - 1) / 16 - y / 16 + 1);
 }
 
+/* screen cell k's words as the frame resolved them: its row's (a
+ * spill's row, or for a spill column's cell the grid's row left of it)
+ * cells left to right */
+static void resolve(CTUI_VK *vk, const CTUI_SCREEN *s, size_t k, uint32_t *c) {
+  size_t grid = (size_t)s->rows * (size_t)s->cols;
+  size_t stride = CTUI_SPILL(s->rows, s->cols), from = k - k % (size_t)s->cols;
+  uint32_t l[CTUI_VK_CELL_WORDS];
+  memset(c, 0, CTUI_VK_CELL_WORDS * 4u);
+  if (k >= grid) {
+    size_t slot = (k - grid) / stride, j = (k - grid) % stride;
+    const CTUI_LAYER *ly = &s->shown[slot];
+    from = grid + slot * stride;
+    if (j > ly->cols) {
+      /* the column right: the grid's row up to the rect's edge first */
+      unsigned r = (unsigned)(j - ly->cols - 1u);
+      resolve(vk, s, (size_t)(ly->row + r) * (size_t)s->cols + ly->col + ly->cols - 1u, c);
+      from = k;
+    }
+  }
+  for (size_t i = from; i <= k; i++) {
+    memcpy(l, c, sizeof l);
+    const CTUI_CELL *sc = &s->buffer[i];
+    int has_left = i > from || (k >= grid && from == k);
+    ctui_vk_cell(vk, sc, c);
+    if (c[0] >> 16 & CTUI_VK_PLACEHOLDER) {
+      ph_at(c, has_left ? l : NULL);
+    } else if (sc->ch == CTUI_CELL_CONT) {
+      ctui_vk_cont(c, has_left ? l : NULL);
+    }
+  }
+}
+
 /* cells.comp's rule, on the host, from the screen's cells */
 static void reference(CTUI_VK *vk, const CTUI_SCREEN *s, uint32_t *px) {
   unsigned gw, gh, sw;
@@ -466,7 +498,7 @@ static void reference(CTUI_VK *vk, const CTUI_SCREEN *s, uint32_t *px) {
   ctui_vk_origin(vk, &ox, &oy);
   for (unsigned y = 0; y < H; y++) {
     for (unsigned x = 0; x < W; x++) {
-      unsigned lx = x - ox, ly = y - oy;
+      unsigned lx = x - ox, ly = y - oy, ux = lx, uy = ly;
       unsigned cx = lx / gw, cy = ly / gh, gx = lx % gw, gy = ly % gh;
       uint32_t rgb = dbg, fg = dfg, col = 0;
       unsigned cov = 0;
@@ -475,18 +507,29 @@ static void reference(CTUI_VK *vk, const CTUI_SCREEN *s, uint32_t *px) {
       unsigned ul = 0;
       uint32_t ulc = 0;
       if (cx < (unsigned)s->cols && cy < (unsigned)s->rows) {
-        uint32_t c[CTUI_VK_CELL_WORDS] = {0}, l[CTUI_VK_CELL_WORDS];
-        /* the row's placeholders resolved left to right, as the frame */
-        for (unsigned k = 0; k <= cx; k++) {
-          memcpy(l, c, sizeof l);
-          const CTUI_CELL *sc = &s->buffer[cy * (unsigned)s->cols + k];
-          ctui_vk_cell(vk, sc, c);
-          if (c[0] >> 16 & CTUI_VK_PLACEHOLDER) {
-            ph_at(c, k ? l : NULL);
-          } else if (sc->ch == CTUI_CELL_CONT) {
-            ctui_vk_cont(c, k ? l : NULL);
+        uint32_t c[CTUI_VK_CELL_WORDS];
+        size_t k = (size_t)cy * (unsigned)s->cols + cx;
+        /* a layer's: its offset, its spill below and right */
+        for (unsigned i = 0; i < CTUI_LAYERS; i++) {
+          const CTUI_LAYER *ly = &s->shown[i];
+          if (!ly->rows || cx < ly->col || cx >= ly->col + ly->cols ||
+              cy < ly->row || cy >= ly->row + ly->rows) {
+            continue;
           }
+          ux += ly->dx;
+          uy += ly->dy;
+          unsigned r = uy / gh - ly->row, cc = ux / gw - ly->col;
+          size_t sp = (size_t)s->rows * (unsigned)s->cols +
+                      i * CTUI_SPILL(s->rows, s->cols);
+          k = r < ly->rows && cc < ly->cols
+                  ? (size_t)(ly->row + r) * (unsigned)s->cols + ly->col + cc
+              : r >= ly->rows ? sp + cc
+                              : sp + ly->cols + 1u + r;
+          gx = ux % gw;
+          gy = uy % gh;
+          break;
         }
+        resolve(vk, s, k, c);
         uint32_t g = c[0] & 0xffffu, a = c[0] >> 16;
         fg = a & CTUI_VK_FG_DEFAULT ? dfg : c[1];
         uint32_t bg = a & CTUI_VK_BG_DEFAULT ? dbg : c[2];
@@ -506,7 +549,7 @@ static void reference(CTUI_VK *vk, const CTUI_SCREEN *s, uint32_t *px) {
           }
         }
         if (a & CTUI_ATTR_UNDERLINE) {
-          unsigned u = ctui_vk_underline(a >> 5 & 7u, lx, gy, gw, gh);
+          unsigned u = ctui_vk_underline(a >> 5 & 7u, ux, gy, gw, gh);
           if (c[3] & CTUI_VK_UL_OWN) {
             ul = u;
             ulc = c[3] & 0xffffffu;
@@ -1865,6 +1908,97 @@ static void test_words(void) {
   ctui_vk_free(vk);
 }
 
+/* scroll layers (core/screen.h): a rect drawn up and left by pixels, its
+ * spill coming in below and right, the rest of the screen still */
+static void test_layers(CTUI_VK *vk, CTUI_APP *app, CTUI_SCREEN *screen) {
+  ctui_app_render(app, screen);
+  ctui_screen_flush(screen);
+  paint(vk);
+  const int lr = 1, lc = 2, lrows = 3, lcols = 18;
+  CTUI_TEST_ASSERT(ctui_screen_layer(screen, 0, lr, lc, lrows, lcols) == 0 &&
+                       ctui_screen_layer(screen, 1, 4, 20, 3, 2) == -1 &&
+                       ctui_screen_layer(screen, CTUI_LAYERS, 0, 0, 1, 1) == -1,
+                   "a layer in the screen taken, one past its edge or slot refused");
+  const char *below = "the row below it!!x", *right = "abc";
+  for (int c = 0; c <= lcols; c++) {
+    CTUI_CELL *cell = ctui_screen_layer_cell(screen, 0, lrows, c);
+    cell->ch = (uint32_t)below[c];
+    cell->fg = CTUI_COLOR_YELLOW;
+    cell->bg = CTUI_COLOR_BLUE;
+  }
+  for (int r = 0; r < lrows; r++) {
+    CTUI_CELL *cell = ctui_screen_layer_cell(screen, 0, r, lcols);
+    cell->ch = (uint32_t)right[r];
+    cell->bg = CTUI_COLOR_GREEN;
+  }
+  CTUI_TEST_ASSERT(ctui_screen_layer_cell(screen, 0, lrows + 1, 0) == NULL &&
+                       ctui_screen_layer_cell(screen, 1, 0, 0) == NULL &&
+                       ctui_screen_layer_cell(screen, 0, 0, 0) ==
+                           &screen->cells[lr * screen->cols + lc],
+                   "a layer's cells: the screen's in its rect, none past the spill "
+                   "or in a slot unused");
+  ctui_screen_flush(screen);
+  unsigned rect = tiles_under(lc * GW, lr * GH, lcols * GW, lrows * GH);
+  unsigned tiles = paint(vk);
+  CTUI_TEST_ASSERT(tiles == rect && differ(vk, screen) == 0,
+                   "a layer at no offset: its rect painted again (%u of %u), "
+                   "the same pixels, the spill out of sight",
+                   tiles, rect);
+  ctui_screen_layer_offset(screen, 0, 0, 7);
+  ctui_screen_flush(screen);
+  tiles = paint(vk);
+  unsigned bad = differ(vk, screen);
+  CTUI_TEST_ASSERT(tiles == rect && bad == 0,
+                   "7 pixels up: only the rect's tiles, the reference's pixels "
+                   "(%u tiles, %u differ)",
+                   tiles, bad);
+  /* the rect's last pixel row: the spill's row, its yellow on blue */
+  unsigned y = (lr + lrows) * GH - 1, x = lc * GW;
+  /* rgba()'s order: blue the third byte */
+  CTUI_TEST_ASSERT((g_px[y * W + x] >> 16 & 0xffu) > 0xc0 &&
+                       (g_px[y * W + x] & 0xffu) < 0x40 &&
+                       (g_px[(y - 7) * W + x] >> 16 & 0xffu) < 0xc0,
+                   "the spill's row in the rect's bottom 7 pixels, its blue "
+                   "(%08x)",
+                   g_px[y * W + x]);
+  ctui_screen_layer_offset(screen, 0, 5, GH - 1);
+  ctui_screen_flush(screen);
+  tiles = paint(vk);
+  bad = differ(vk, screen);
+  dump_ppm("a layer drawn up and left");
+  CTUI_TEST_ASSERT(tiles == rect && bad == 0,
+                   "up and left: the spill's column in too, the corner (%u differ)",
+                   bad);
+  screen->cells[(lr + 1) * screen->cols + lc + 4].ch = 'Q';
+  ctui_screen_flush(screen);
+  paint(vk);
+  bad = differ(vk, screen);
+  CTUI_TEST_ASSERT(bad == 0,
+                   "a cell in an offset layer changed: it shows on the row "
+                   "above and the column left too, both painted (%u differ)",
+                   bad);
+  ctui_screen_layer_cell(screen, 0, lrows, 3)->ch = '#';
+  ctui_screen_flush(screen);
+  paint(vk);
+  CTUI_TEST_ASSERT(differ(vk, screen) == 0, "a spill cell changed: painted");
+  ctui_screen_layer(screen, 0, 0, 0, 0, 0);
+  ctui_app_render(app, screen);
+  ctui_screen_flush(screen);
+  tiles = paint(vk);
+  CTUI_TEST_ASSERT(tiles >= rect && differ(vk, screen) == 0,
+                   "the layer dropped: its rect as the cells are again");
+  ctui_screen_layer(screen, 2, 0, 0, 2, 4);
+  ctui_screen_layer_offset(screen, 2, 0, GH * 3);
+  ctui_screen_flush(screen);
+  paint(vk);
+  CTUI_TEST_ASSERT(screen->layer[2].dy == GH - 1 && differ(vk, screen) == 0,
+                   "an offset of three rows held at the cell's last pixel (%u)",
+                   screen->layer[2].dy);
+  ctui_screen_layer(screen, 2, 0, 0, 0, 0);
+  ctui_screen_flush(screen);
+  paint(vk);
+}
+
 static void test_vk(void) {
   CTUI_VK *vk = ctui_vk_new(g_phys, g_dev);
   int rows = 0, cols = 0;
@@ -1979,6 +2113,7 @@ static void test_vk(void) {
   test_images(vk, screen);
   test_placed(vk, &app, screen);
   test_wipe(vk, &app, screen);
+  test_layers(vk, &app, screen);
   test_glyphs();
   test_color();
   test_faces();
