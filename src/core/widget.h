@@ -222,14 +222,26 @@ void ctui_widget_putc_rgb_fg(CTUI_WIDGET *widget, CTUI_COMPOSITOR *comp,
  * gfx_render/ctui_gfx_kitty_delete() bookkeeping. rows is capped at
  * CTUI_GFX_KITTY_MAX_ROWS. Each row's first cell names its column (0, in
  * kitty_col): the same image side by side shows twice; kitty takes the
- * other cells' columns from the placeholder to their left, so the block's
- * left edge must be visible. Only meaningful
+ * other cells' columns from the placeholder to their left (a block
+ * whose left edge is cut off: ..._part() below). Only meaningful
  * once CTUI_GFX_KITTY was negotiated; any other terminal shows its
  * fallback glyph for U+10EEEE. */
 void ctui_widget_put_kitty_placeholder(CTUI_WIDGET *widget,
                                        CTUI_COMPOSITOR *comp, int row, int col,
                                        unsigned int image_id, int cols,
                                        int rows, unsigned char bg);
+/* the part of such a block (an image of img_rows rows) from its row
+ * from_row and column from_col, cols x rows of it, at (row, col): each
+ * row's first cell names its column, so the block's left edge may be
+ * cut off (scrolled out, under something). 0 (nothing put) when from_col
+ * is past 254 or the rows past CTUI_GFX_KITTY_MAX_ROWS: a cell's row and
+ * column are a byte each */
+int ctui_widget_put_kitty_placeholder_part(CTUI_WIDGET *widget,
+                                           CTUI_COMPOSITOR *comp, int row,
+                                           int col, unsigned int image_id,
+                                           int img_rows, int from_row,
+                                           int from_col, int cols, int rows,
+                                           unsigned char bg);
 
 /* opts widget into a non-degradable graphics protocol (currently just
  * CTUI_GFX_KITTY, core/gfx.h) instead of the three text tiers every

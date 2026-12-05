@@ -213,6 +213,27 @@ static void test_puts_and_color_modes(void) {
                        r0[1].kitty_col == 0 && r1[2].kitty_col == 0,
                    "... and each row's first cell with its column");
 
+  CTUI_TEST_ASSERT(ctui_widget_put_kitty_placeholder_part(
+                       &w, comp, 0, 5, 9, 3, 1, 2, 4, 2, CTUI_COLOR_DEFAULT),
+                   "put_kitty_placeholder_part() puts a part");
+  CTUI_CELL *q0 = &comp->cells[0 * 20 + 5], *q1 = &comp->cells[1 * 20 + 5];
+  CTUI_TEST_ASSERT(q0[0].kitty_col == 3 && q0[1].kitty_col == 0 &&
+                       q0[3].kitty_col == 0 && q1[0].kitty_col == 3 &&
+                       q0[4].ch != CTUI_GFX_KITTY_PLACEHOLDER &&
+                       q0[0].kitty_row == 2 && q1[3].kitty_row == 3,
+                   "... each row's first cell names the part's column, its "
+                   "rows from the part's");
+  ctui_widget_put_kitty_placeholder_part(&w, comp, 4, 10, 9, 1, 0, 5, 3, 1,
+                                         CTUI_COLOR_DEFAULT);
+  CTUI_TEST_ASSERT(comp->cells[4 * 20 + 10].kitty_col == 6 &&
+                       comp->cells[4 * 20 + 10].kitty_row == 0,
+                   "... a one-row image's without a row");
+  CTUI_TEST_ASSERT(
+      !ctui_widget_put_kitty_placeholder_part(&w, comp, 4, 15, 9, 1, 0, 255, 2,
+                                              1, CTUI_COLOR_DEFAULT) &&
+          comp->cells[4 * 20 + 15].ch != CTUI_GFX_KITTY_PLACEHOLDER,
+      "... none from a column past 254: a byte holds it + 1");
+
   ctui_compositor_clear(comp);
   CTUI_TEST_ASSERT(r1[0].kitty_row == 0 && r1[0].ch == ' ',
                    "compositor_clear() drops kitty_row with the placeholder");

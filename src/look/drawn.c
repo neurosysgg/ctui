@@ -247,6 +247,14 @@ void ctui_drawn_put(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp, int row, int col,
   }
 }
 
+int ctui_drawn_put_part(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp, int row,
+                        int col, unsigned int id, int img_rows, int from_row,
+                        int from_col, int cols, int rows, unsigned char bg) {
+  return id && ctui_widget_put_kitty_placeholder_part(self, comp, row, col, id,
+                                                      img_rows, from_row,
+                                                      from_col, cols, rows, bg);
+}
+
 int ctui_drawn_or_text(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp, int row,
                        int col, const CTUI_LOOK_CONTROL *c, int cols,
                        const char *text, int max_w, unsigned char fg,

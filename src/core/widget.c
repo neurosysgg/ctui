@@ -404,7 +404,22 @@ void ctui_widget_put_kitty_placeholder(CTUI_WIDGET *widget,
   if (rows > CTUI_GFX_KITTY_MAX_ROWS) {
     rows = CTUI_GFX_KITTY_MAX_ROWS;
   }
-  /* the id rides in the fg color; a single row goes without a row
+  (void)ctui_widget_put_kitty_placeholder_part(widget, comp, row, col, image_id,
+                                               rows, 0, 0, cols, rows, bg);
+}
+
+int ctui_widget_put_kitty_placeholder_part(CTUI_WIDGET *widget,
+                                           CTUI_COMPOSITOR *comp, int row,
+                                           int col, unsigned int image_id,
+                                           int img_rows, int from_row,
+                                           int from_col, int cols, int rows,
+                                           unsigned char bg) {
+  /* a row and a column are a byte each, + 1 (0 is "follows on") */
+  if (from_col < 0 || from_col > 254 || from_row < 0 ||
+      from_row + rows > CTUI_GFX_KITTY_MAX_ROWS) {
+    return 0;
+  }
+  /* the id rides in the fg color; a one-row image goes without a row
    * diacritic (kitty takes row 0 and counts columns up along the run);
    * each row's first cell says its column, 0: the same image right
    * before it would carry its count on */
@@ -414,13 +429,14 @@ void ctui_widget_put_kitty_placeholder(CTUI_WIDGET *widget,
                      .bg = bg,
                      .color_mode = CTUI_COLOR_MODE_RGB_FG};
   for (int r = 0; r < rows; r++) {
-    style.kitty_row = rows > 1 ? (unsigned char)(r + 1) : 0;
+    style.kitty_row = img_rows > 1 ? (unsigned char)(from_row + r + 1) : 0;
     for (int i = 0; i < cols; i++) {
-      style.kitty_col = i == 0 ? 1 : 0;
+      style.kitty_col = i == 0 ? (unsigned char)(from_col + 1) : 0;
       widget_put(widget, comp, row + r, col + i, CTUI_GFX_KITTY_PLACEHOLDER,
                  style);
     }
   }
+  return 1;
 }
 
 void ctui_widget_set_gfx_renderer(CTUI_WIDGET *widget, unsigned int mode,

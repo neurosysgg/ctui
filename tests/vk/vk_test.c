@@ -620,6 +620,8 @@ static const char *g_title = "ctui on the card";
 static int g_ph_wide;
 /* a wiped control's cells: 5 x 1 at (5, 18) */
 static int g_ph_row5;
+/* the same block's part beside it: from its cell (1, 1), 2 x 1 at (4, 20) */
+static int g_ph_part;
 
 static void render_text(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp) {
   ctui_widget_puts(self, comp, 0, 0, g_title, CTUI_COLOR_DEFAULT,
@@ -666,6 +668,10 @@ static void render_text(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp) {
   } else if (g_ph_id && !g_ph_wide) {
     ctui_widget_put_kitty_placeholder(self, comp, 2, 14, g_ph_id, 3, 2,
                                       CTUI_COLOR_DEFAULT);
+    if (g_ph_part) {
+      ctui_widget_put_kitty_placeholder_part(self, comp, 4, 20, g_ph_id, 2, 1,
+                                             1, 2, 1, CTUI_COLOR_DEFAULT);
+    }
   }
   if (g_ph_id && g_ph_wide) {
     ctui_widget_put_kitty_placeholder(self, comp, 5, 20, g_ph_id, 4, 1,
@@ -831,6 +837,29 @@ static void test_placed(CTUI_VK *vk, CTUI_APP *app, CTUI_SCREEN *screen) {
   unsigned first = (2 * GH + (2 * GH - side) / 2) * W + 14 * GW + (3 * GW - side) / 2;
   CTUI_TEST_ASSERT(g_px[first] == rgba(0x00c828) && g_px[first - W] != rgba(0x00c828),
                    "its first texel where the fit puts it: %08x", g_px[first]);
+
+  /* its part from cell (1, 1) at (4, 20): the whole's cells (3, 15) and
+   * (3, 16), pixel for pixel */
+  g_ph_part = 1;
+  ctui_app_render(app, screen);
+  ctui_screen_flush(screen);
+  paint(vk);
+  bad = differ(vk, screen);
+  unsigned moved = 0;
+  for (unsigned y = 0; y < GH; y++) {
+    for (unsigned x = 0; x < 2 * GW; x++) {
+      moved += g_px[(3 * GH + y) * W + 15 * GW + x] !=
+               g_px[(4 * GH + y) * W + 20 * GW + x];
+    }
+  }
+  CTUI_TEST_ASSERT(bad == 0 && moved == 0,
+                   "a part of the block from a cell in it: that cell's "
+                   "pixels on (%u differ from the reference, %u from the "
+                   "whole's)",
+                   bad, moved);
+  g_ph_part = 0;
+  ctui_app_render(app, screen);
+  ctui_screen_flush(screen);
 
   ctui_gfx_kitty_put(9, 2, 6, 1, 4, 1, CTUI_GFX_KITTY_Z_UNDER_BG - 1);
   g_pl[0] = (PL){5, 0, 4, 1, CTUI_GFX_KITTY_Z_UNDER_BG - 1, px, 4, 4, 0, 0, 0, 0};

@@ -95,6 +95,12 @@ unsigned int ctui_drawn_wipe_id(const CTUI_LOOK_CONTROL *c, const CTUI_LOOK *l,
 /* shows it at (row, col) over bg; nothing for id 0 */
 void ctui_drawn_put(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp, int row, int col,
                     unsigned int id, int cols, int rows, unsigned char bg);
+/* the part of it from its cell (from_row, from_col), cols x rows, at
+ * (row, col): an image of img_rows rows scrolled partly out of view
+ * (ctui_widget_put_kitty_placeholder_part()); 0 when nothing was put */
+int ctui_drawn_put_part(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp, int row,
+                        int col, unsigned int id, int img_rows, int from_row,
+                        int from_col, int cols, int rows, unsigned char bg);
 
 /* Controls under text: a labelled control (a page's button, its text
  * field) drawn as an image below the text layer -- kitty's own placement
