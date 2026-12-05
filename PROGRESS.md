@@ -373,6 +373,15 @@ terminal resize.
   clicks, I/O and timers draw at once as before -- the harness reads a
   key's or a click's frame as soon as it's answered (an all-event cap
   failed harness_test). ctui-daw measured it in its own notes.
+- [x] **The painter culls placements a tile** (2026-12-05, ctui-daw's lanes
+  as ~700 tiles at 4K: the card at 116 W scrolling). Each pixel tested
+  every placement in turn, 12 words read a test: 8.3 M pixels times the
+  placements at every repaint. A workgroup (a 16 x 16 tile) now tests them
+  once with its 256 threads into a shared bitmask (128 words: 4096
+  placements, past that every pixel tests all as before) and each pixel
+  walks the set bits in order, the z order kept, so the pixels are the
+  same (vk_test's reference unchanged). Measured on the same scroll: 116 W
+  -> 39 W, the idle desktop's 35 W.
 - [x] **A put cropped: `ctui_gfx_kitty_put_src()`** (2026-12-05, ctui-daw's
   Arrangement as tiles: strips of a lane moved by puts, cut off at the
   timeline's edges). A placement of the image's pixel rect sx, sy, sw x sh

@@ -107,6 +107,39 @@ uint texel(uint p, uint x, uint y) {
                 pw, ph);
 }
 
+// the placements touching this workgroup's tile, a bit each in their (z)
+// order, so a pixel looks at those alone: tested once a tile by its 256
+// threads instead of each pixel testing every one. Past MASK_WORDS * 32
+// placements every pixel tests them all, as before
+const uint MASK_WORDS = 128u;
+shared uint touch[MASK_WORDS];
+
+bool culled() { return nplace <= MASK_WORDS * 32u; }
+
+// placement p's rect, within its clip, meets the 16 x 16 tile at (tx, ty)
+bool meets(uint p, int tx, int ty) {
+  uint b = p * 12u;
+  int x0 = max(int(place[b]), int(place[b + 8u]));
+  int y0 = max(int(place[b + 1u]), int(place[b + 9u]));
+  int x1 = min(int(place[b]) + int(place[b + 2u]), int(place[b + 10u]));
+  int y1 = min(int(place[b + 1u]) + int(place[b + 3u]), int(place[b + 11u]));
+  return x0 < x1 && y0 < y1 && x0 < tx + 16 && x1 > tx && y0 < ty + 16 &&
+         y1 > ty;
+}
+
+// the first placement from p on that touches the tile; nplace none
+uint next_place(uint p) {
+  if (!culled())
+    return p;
+  while (p < nplace) {
+    uint w = touch[p >> 5u] >> (p & 31u);
+    if (w != 0u)
+      return p + uint(findLSB(w));
+    p = (p | 31u) + 1u;
+  }
+  return nplace;
+}
+
 // a placeholder cell's texel: image id's, at (dx, dy) of its virtual
 // placement, the image fit into it with its aspect kept, centred (kitty's
 // graphics.c); alpha 0 where it doesn't reach or there's no such image
@@ -240,8 +273,19 @@ uint word(uint rgb, uint al) {
 
 void main() {
   uint t = tile[gl_WorkGroupID.x];
-  uint x = (t & 0xffffu) * 16u + gl_LocalInvocationID.x;
-  uint y = (t >> 16) * 16u + gl_LocalInvocationID.y;
+  uint tx = (t & 0xffffu) * 16u, ty = (t >> 16) * 16u;
+  if (culled()) { // nplace is the push constant's: every thread alike
+    uint lid = gl_LocalInvocationIndex;
+    if (lid < MASK_WORDS)
+      touch[lid] = 0u;
+    barrier();
+    for (uint p = lid; p < nplace; p += 256u)
+      if (meets(p, int(tx), int(ty)))
+        atomicOr(touch[p >> 5u], 1u << (p & 31u));
+    barrier();
+  }
+  uint x = tx + gl_LocalInvocationID.x;
+  uint y = ty + gl_LocalInvocationID.y;
   if (x >= surf_w || y >= surf_h)
     return;
   // past the inset: no cell (cols / rows), the default background
@@ -319,8 +363,8 @@ void main() {
     al = def_a;
     rgb = blend(0u, rgb, al);
   }
-  uint p = 0u;
-  for (; p < nplace && int(place[p * 12u + 7u]) < 0; p++)
+  uint p = next_place(0u);
+  for (; p < nplace && int(place[p * 12u + 7u]) < 0; p = next_place(p + 1u))
     if (int(place[p * 12u + 7u]) >= UNDER_BG || bg_default) {
       uint t = texel(p, x, y);
       rgb = over(rgb, t);
@@ -334,7 +378,7 @@ void main() {
   al = over_a(al, ul);
   rgb = over(rgb, ph);
   al = over_a(al, ph & 0xffu);
-  for (; p < nplace; p++) {
+  for (; p < nplace; p = next_place(p + 1u)) {
     uint t = texel(p, x, y);
     rgb = over(rgb, t);
     al = over_a(al, t & 0xffu);
