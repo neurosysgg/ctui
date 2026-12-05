@@ -1,3 +1,6 @@
+/* must precede every #include -- clock_gettime() is POSIX, not C11 (the
+ * frame cap's clock; timer.c's comment) */
+#define _POSIX_C_SOURCE 200809L
 #include "app.h"
 
 #include "ctui_internal.h"
@@ -9,6 +12,7 @@
 #include "timer.h"
 
 #include <stdlib.h>
+#include <time.h>
 
 CTUI_APP *ctui_g_app = NULL;
 
@@ -172,7 +176,34 @@ void ctui_app_resize(CTUI_APP *app, CTUI_SCREEN *screen, int rows, int cols) {
  * in between -- an app that only redraws on change reads far below this
  * in practice, same as any "how fast COULD this run" benchmark number
  * differs from "how fast does this actually run." */
+/* the pointer's motion and scrolling drawn at most every CTUI_APP_FRAME_MS
+ * (start to start): a hi-res wheel or a touchpad at the mouse's report
+ * rate, a stream of motion, is drawn together, the next frame asked for (ctui_timer_frame())
+ * instead of drawn for each event -- about a 144 Hz display's rate, no one
+ * sees more. Keys, clicks, I/O and timers draw at once, as before (a
+ * harness reads their frame as soon as it's answered) */
+#define CTUI_APP_FRAME_MS 7
+static long g_frame_at;
+
+static long frame_now_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* the pointer's motion and scrolling: what comes at its report rate */
+static int streamed(const CTUI_EVENT *ev) {
+  if (ev->type != CTUI_MOUSE_EVENT) {
+    return 0;
+  }
+  const CTUI_MOUSE_EVENT_DATA *m = ev->event_data;
+  return m->action == CTUI_MOUSE_MOTION || m->action == CTUI_MOUSE_SCROLL ||
+         m->action == CTUI_MOUSE_SCROLL_UP ||
+         m->action == CTUI_MOUSE_SCROLL_DOWN;
+}
+
 static void run_frame(CTUI_APP *app, CTUI_SCREEN *screen) {
+  g_frame_at = frame_now_ms();
   CTUI_PROFILE_SPAN frame_span = ctui_profile_begin();
   ctui_app_render(app, screen);
   ctui_screen_flush(screen);
@@ -232,7 +263,12 @@ static void loop(CTUI_APP *app, CTUI_SCREEN *screen, int tick_ms,
       changed = 1;
     }
     if (changed) {
-      run_frame(app, screen);
+      const long since = frame_now_ms() - g_frame_at;
+      if (streamed(&ev) && since >= 0 && since < CTUI_APP_FRAME_MS) {
+        ctui_timer_frame((int)(CTUI_APP_FRAME_MS - since));
+      } else {
+        run_frame(app, screen);
+      }
     }
   }
 }

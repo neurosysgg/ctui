@@ -59,7 +59,12 @@ useful to have in one place since it's spread across four functions:
    - anything else (keys, mouse, ticks) → `ctui_handle_event()` (fires
      registered handlers).
    - then always `ctui_timer_tick()` (fires due timers); if anything
-     reported a visible change, render/flush/flush_gfx again.
+     reported a visible change, render/flush/flush_gfx again -- at once,
+     except after the pointer's motion or scrolling within 7 ms of the
+     last frame (`CTUI_APP_FRAME_MS`): then `ctui_timer_frame()` asks for
+     the frame when it's due, so a wheel or touchpad at the mouse's
+     report rate draws about at a display's rate, not once per event.
+     Keys, clicks, I/O and timers keep their frame at once.
    - `ctui_app_quit()` from any handler ends the loop after that
      iteration.
 4. **Teardown**: `ctui_app_free()`, `ctui_screen_free()`,

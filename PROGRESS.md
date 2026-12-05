@@ -363,6 +363,16 @@ terminal resize.
   them as a `CTUI_MOUSE_SCROLL` of -/+120 in `scroll_x` (mods kept),
   everyone else nothing, as before. tests: input_test (66 ignored, then
   asked: 66 left, 67 + shift right, 64 still a whole click up).
+- [x] **The pointer's frames capped: `CTUI_APP_FRAME_MS`** (2026-12-05,
+  ctui-daw on a G502's free-spinning wheel at 1 kHz). The loop drew a
+  frame for every event that changed something: a hi-res wheel or a
+  touchpad at the mouse's report rate drew hundreds a second, the
+  presenter dropping most of them, the app's main thread saturated and
+  input queueing behind it. Motion and scrolling within 7 ms of the last
+  frame now ask for the next one (`ctui_timer_frame()`) instead; keys,
+  clicks, I/O and timers draw at once as before -- the harness reads a
+  key's or a click's frame as soon as it's answered (an all-event cap
+  failed harness_test). ctui-daw measured it in its own notes.
 
 - [x] **kitty's feature query: `CTUI_KITTY_GFX.e`** (2026-12-03, kitty
   0.51.1's "kitty as the spec" pass). kitty 0.50 added the graphics key
